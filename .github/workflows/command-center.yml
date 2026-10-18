@@ -1,0 +1,28 @@
+# Keeps the pinned "Command Center" issue current. See .github/scripts/command-center.sh.
+name: command-center
+on:
+  workflow_run:
+    workflows: [ci, site]
+    types: [completed]
+    branches: [main]
+  schedule: [{ cron: "0 12 * * *" }]
+  workflow_dispatch:
+
+permissions: { contents: read, actions: read, issues: write, pull-requests: read }
+concurrency: { group: command-center, cancel-in-progress: false }
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: { go-version: "1.27.2", cache-dependency-path: server/go.sum }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: "22" }
+      - name: Update Command Center
+        run: bash .github/scripts/command-center.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
