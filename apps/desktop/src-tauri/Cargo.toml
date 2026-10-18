@@ -17,7 +17,7 @@ tauri-plugin-updater = "2.0.2"
 tauri-plugin-process = "2.0.1"
 tauri-plugin-dialog = "2.0.3"
 # OS credential stores: Windows Credential Manager (DPAPI), macOS Keychain, Linux Secret Service
-keyring = { version = "3.6.1", features = ["apple-native", "windows-native", "sync-secret-service"] }
+keyring = { version = "4.2.0", features = ["apple-native", "windows-native", "sync-secret-service"] }
 base64 = "0.22.1"
 serde = { version = "1.0.215", features = ["derive"] }
 zeroize = "1.8.1"
