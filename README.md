@@ -4,6 +4,9 @@ Self-hosted file storage, notes, password vault and structured records, with off
 clients for Windows, macOS, Linux, iOS, Android and the web, plus an always-on AI assistant
 that can run 100% locally. Free and open source: Go, TypeScript, SQLite, libsodium, Tauri, Expo, Ollama.
 
+**Website and docs:** https://mangesh-bhattacharya.github.io/vnas-site/. It's built from `apps/site/` and `docs/`
+and published by `.github/workflows/site.yml`.
+
 **The server never sees your data.** Everything is encrypted on your device before upload
 (XChaCha20-Poly1305, keys derived with Argon2id). Admins manage accounts but cannot read files,
 notes or passwords. A stolen server disk, a malicious host, or a leaked backup reveals only ciphertext.
