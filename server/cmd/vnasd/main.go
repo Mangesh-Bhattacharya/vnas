@@ -179,8 +179,9 @@ func healthcheck() error {
 	if os.Getenv("VNAS_TLS_CERT") != "" {
 		scheme = "https"
 	}
-	c := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} // loopback self-check only
-	res, err := c.Get(scheme + "://" + addr + "/healthz")
+	// Loopback self-check only: the cert names the public host, not 127.0.0.1, and only the status is read.
+	c := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} // #nosec G402
+	res, err := c.Get(scheme + "://" + addr + "/healthz")                                                                           // #nosec G704 -- addr is the operator's VNAS_ADDR, not request input
 	if err != nil {
 		return err
 	}
@@ -198,7 +199,7 @@ func backupDB(out string) error {
 		return err
 	}
 	defer d.Close()
-	if _, err := os.Stat(out); err == nil {
+	if _, err := os.Stat(out); err == nil { // #nosec G703 -- out is the operator's own CLI argument
 		return fmt.Errorf("%s exists", out)
 	}
 	if _, err := d.Exec(`VACUUM INTO ?`, out); err != nil {

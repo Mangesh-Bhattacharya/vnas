@@ -177,6 +177,7 @@ func (s *Service) listItems(w http.ResponseWriter, r *http.Request) {
 		where += ` AND kind = ?`
 		args = append(args, k)
 	}
+	// #nosec G202 -- where is built only from constant fragments; all values are bound parameters
 	rows, err := s.db.QueryContext(r.Context(), `SELECT `+itemCols+` FROM items WHERE `+where+` ORDER BY created_at`, args...)
 	if err != nil {
 		httpx.Fail(w, r, err)

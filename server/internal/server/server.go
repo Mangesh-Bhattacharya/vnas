@@ -68,7 +68,7 @@ func spa(dir string) http.Handler {
 	fs := http.FileServer(http.Dir(dir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := filepath.Join(dir, filepath.FromSlash(filepath.Clean("/"+r.URL.Path)))
-		if st, err := os.Stat(p); err != nil || st.IsDir() {
+		if st, err := os.Stat(p); err != nil || st.IsDir() { // #nosec G703 -- Clean("/"+path) cannot escape dir
 			http.ServeFile(w, r, filepath.Join(dir, "index.html"))
 			return
 		}
