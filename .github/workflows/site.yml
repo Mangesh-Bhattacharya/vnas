@@ -1,0 +1,39 @@
+# Build the public website (landing page + docs) and publish it to the public vnas-site repo,
+# which GitHub Pages serves at https://mangesh-bhattacharya.github.io/vnas-site/.
+# Needs secret SITE_DEPLOY_KEY: the private half of a write deploy key on vnas-site only.
+name: site
+on:
+  push:
+    branches: [main]
+    paths: ["apps/site/**", "docs/**", ".github/workflows/site.yml"]
+  workflow_dispatch:
+
+permissions: { contents: read }
+concurrency: { group: site, cancel-in-progress: true }
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: "22" }
+      - name: Build
+        run: node apps/site/build.mjs "$RUNNER_TEMP/site"
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+      - name: Publish to vnas-site
+        env: { DEPLOY_KEY: "${{ secrets.SITE_DEPLOY_KEY }}" }
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/site_key && chmod 600 ~/.ssh/site_key
+          # GitHub's published SSH host key, pinned so the push cannot be redirected.
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/site_key -o IdentitiesOnly=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
+          git clone -q --depth 1 git@github.com:Mangesh-Bhattacharya/vnas-site.git "$RUNNER_TEMP/pub"
+          cd "$RUNNER_TEMP/pub"
+          git rm -rqf --ignore-unmatch .
+          cp -a "$RUNNER_TEMP/site/." .
+          git add -A
+          if git diff --cached --quiet; then echo "site unchanged"; exit 0; fi
+          git -c user.name="vnas-site-deploy" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Deploy ${GITHUB_SHA::7}"
+          git push -q origin main

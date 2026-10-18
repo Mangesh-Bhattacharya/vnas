@@ -161,5 +161,6 @@ WORM S3 bucket); this is planned for phase 2.
 
 ## 9. Reporting vulnerabilities
 
-Email security@YOUR_DOMAIN (PGP key in `SECURITY.txt`), or use GitHub private vulnerability reporting.
+Report privately through GitHub: [open a private security advisory](https://github.com/Mangesh-Bhattacharya/vnas-site/security/advisories/new).
+Only the maintainers can see it. Please don't open a public issue for security problems.
 We aim to acknowledge reports within 72 h and ship fixes for critical issues within 14 days.
