@@ -53,7 +53,7 @@ jobs:
         uses: google/osv-scanner-action/osv-scanner-action@v1.9.1
         with: { scan-args: "--recursive ./" }
       - name: Trivy (filesystem, config, secrets)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with: { scan-type: fs, scanners: "vuln,secret,misconfig", severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
       - name: Semgrep (OWASP rules)
         run: pipx run semgrep==1.97.0 scan --config p/owasp-top-ten --config p/golang --config p/typescript --error
@@ -63,5 +63,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t vnas:ci .
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # v0.35.0
         with: { image-ref: "vnas:ci", severity: "HIGH,CRITICAL", exit-code: "1", ignore-unfixed: true }
