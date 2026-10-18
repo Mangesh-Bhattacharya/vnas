@@ -1,0 +1,10 @@
+{
+  "name": "vNAS",
+  "short_name": "vNAS",
+  "description": "Your private, end-to-end encrypted storage",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#1f6feb",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

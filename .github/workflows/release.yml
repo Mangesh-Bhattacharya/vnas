@@ -1,0 +1,90 @@
+# Tag vX.Y.Z → signed server image + binaries, signed desktop installers with updater manifest.
+# Required secrets: TAURI_SIGNING_PRIVATE_KEY(+_PASSWORD); optional platform code-signing:
+#   Windows: WINDOWS_CERTIFICATE / WINDOWS_CERTIFICATE_PASSWORD (or Azure Trusted Signing / SignPath free OSS tier)
+#   macOS:   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+# Mobile apps are built and signed with EAS (see docs/DEPLOYMENT.md §6).
+name: release
+on:
+  push: { tags: ["v*.*.*"] }
+
+permissions: { contents: read }
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    permissions: { contents: write, packages: write, id-token: write, attestations: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.23.4" }
+      - name: Cross-compile static binaries
+        working-directory: server
+        run: |
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            os=${t%/*}; arch=${t#*/}; ext=$([ $os = windows ] && echo .exe || true)
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" -o ../dist/vnasd-$os-$arch$ext ./cmd/vnasd
+          done
+          cd ../dist && sha256sum vnasd-* > SHA256SUMS
+      - uses: sigstore/cosign-installer@v3.7.0
+      - name: Sign checksums (keyless, Sigstore)
+        run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
+      - uses: anchore/sbom-action@v0.17.8
+        with: { path: ., format: spdx-json, output-file: dist/sbom.spdx.json }
+      - uses: actions/attest-build-provenance@v1
+        with: { subject-path: "dist/vnasd-*" }
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
+      - id: img
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ github.ref_name }}
+          tags: ghcr.io/${{ github.repository_owner }}/vnas:${{ github.ref_name }},ghcr.io/${{ github.repository_owner }}/vnas:latest
+          sbom: true
+          provenance: mode=max
+      - name: Sign image
+        run: cosign sign --yes ghcr.io/${{ github.repository_owner }}/vnas@${{ steps.img.outputs.digest }}
+      - uses: softprops/action-gh-release@v2
+        with: { files: "dist/*", generate_release_notes: true }
+
+  desktop:
+    permissions: { contents: write }
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, args: "" }
+          - { os: macos-latest, args: "--target universal-apple-darwin" }
+          - { os: ubuntu-22.04, args: "" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}" }
+      - if: matrix.os == 'ubuntu-22.04'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libsecret-1-dev rpm
+      - run: npm ci && npm run build -w packages/core
+      - run: npm install --prefix apps/desktop
+      - uses: tauri-apps/tauri-action@v0.5.17
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          projectPath: apps/desktop
+          tagName: ${{ github.ref_name }}
+          releaseName: vNAS ${{ github.ref_name }}
+          includeUpdaterJson: true
+          args: ${{ matrix.args }}

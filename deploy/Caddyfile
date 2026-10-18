@@ -1,0 +1,27 @@
+# Automatic HTTPS via Let's Encrypt / ZeroSSL, HTTP/3, modern TLS only.
+{
+	email {$ACME_EMAIL}
+	servers {
+		protocols h1 h2 h3
+	}
+}
+
+{$VNAS_DOMAIN} {
+	encode zstd gzip
+	tls {
+		protocols tls1.2 tls1.3
+	}
+	# The assistant is reachable at https://<domain>/assistant/ (token-protected by the agent itself).
+	handle_path /assistant/* {
+		reverse_proxy agent:7801
+	}
+	handle {
+		reverse_proxy vnasd:8080 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	request_body {
+		max_size 8MB
+	}
+	header -Server
+}

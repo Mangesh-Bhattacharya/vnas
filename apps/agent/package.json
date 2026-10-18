@@ -1,0 +1,21 @@
+{
+  "name": "@vnas/agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "vnas-agent": "dist/main.js" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js",
+    "dev": "tsc -p tsconfig.json && node dist/main.js"
+  },
+  "dependencies": {
+    "@vnas/ai": "0.1.0",
+    "@vnas/core": "0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "typescript": "5.7.2"
+  }
+}

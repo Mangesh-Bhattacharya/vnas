@@ -1,0 +1,7 @@
+version: 2
+updates:
+  - { package-ecosystem: gomod, directory: /server, schedule: { interval: weekly }, groups: { go: { patterns: ["*"] } } }
+  - { package-ecosystem: npm, directory: /, schedule: { interval: weekly }, groups: { npm-minor: { update-types: [minor, patch] } } }
+  - { package-ecosystem: cargo, directory: /apps/desktop/src-tauri, schedule: { interval: weekly } }
+  - { package-ecosystem: docker, directory: /, schedule: { interval: weekly } }
+  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly } }

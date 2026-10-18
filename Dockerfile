@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1.7
+# vNAS server image: static Go binary + built web client on distroless (no shell, no package manager).
+
+FROM node:22.11.0-alpine3.20 AS web
+WORKDIR /src
+COPY package.json package-lock.json ./
+COPY packages/core/package.json packages/core/
+COPY packages/ai/package.json packages/ai/
+COPY apps/web/package.json apps/web/
+COPY apps/agent/package.json apps/agent/
+RUN npm ci --ignore-scripts
+COPY packages/core packages/core
+COPY apps/web apps/web
+RUN npm run build -w packages/core && npm run build -w apps/web
+
+FROM golang:1.23.4-alpine3.20 AS server
+WORKDIR /src
+COPY server/go.mod server/go.sum ./
+RUN go mod download && go mod verify
+COPY server/ ./
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/vnasd ./cmd/vnasd
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=server /out/vnasd /usr/local/bin/vnasd
+COPY --from=web /src/apps/web/dist /app/web
+ENV VNAS_ADDR=:8080 VNAS_DATA_DIR=/data VNAS_WEB_DIR=/app/web
+VOLUME ["/data"]
+EXPOSE 8080
+USER nonroot:nonroot
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD ["/usr/local/bin/vnasd", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/vnasd"]
+CMD ["serve"]

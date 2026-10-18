@@ -1,0 +1,90 @@
+# Single-replica deployment (SQLite). For HA, switch to the PostgreSQL store + S3 blobs (roadmap phase 4).
+# kubectl apply -f vnas.yaml  (requires an ingress controller and cert-manager)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vnas
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: vnas-data, namespace: vnas }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 500Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: vnasd, namespace: vnas }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # never two writers on one SQLite file
+  selector: { matchLabels: { app: vnasd } }
+  template:
+    metadata: { labels: { app: vnasd } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: vnasd
+          image: ghcr.io/your-org/vnas:0.1.0
+          args: ["serve"]
+          ports: [{ containerPort: 8080, name: http }, { containerPort: 9090, name: metrics }]
+          env:
+            - { name: VNAS_PUBLIC_URL, value: "https://nas.example.org" }
+            - { name: VNAS_SIGNUP_MODE, value: invite }
+            - { name: VNAS_TRUSTED_PROXIES, value: "10.0.0.0/8" }
+            - { name: VNAS_METRICS_ADDR, value: ":9090" }
+          volumeMounts: [{ name: data, mountPath: /data }, { name: tmp, mountPath: /tmp }]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 1Gi }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 20 }
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 10 }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: vnas-data } }
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: vnasd, namespace: vnas }
+spec:
+  selector: { app: vnasd }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: vnasd
+  namespace: vnas
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 8m
+spec:
+  tls: [{ hosts: [nas.example.org], secretName: vnas-tls }]
+  rules:
+    - host: nas.example.org
+      http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: vnasd, port: { name: http } } } }] }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: vnasd, namespace: vnas }
+spec:
+  podSelector: { matchLabels: { app: vnasd } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }]
+      ports: [{ port: 8080 }]
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } } }]
+      ports: [{ port: 9090 }]
+  egress:
+    - ports: [{ port: 443 }]   # alert webhook only

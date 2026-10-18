@@ -1,0 +1,93 @@
+# vNAS — production stack.
+#   cp .env.example .env && edit .env
+#   docker compose up -d                       # server + automatic HTTPS
+#   docker compose --profile ai up -d          # + local LLM (Ollama) + 24/7 assistant
+name: vnas
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=64m"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  vnasd:
+    <<: *hardening
+    image: ghcr.io/${VNAS_IMAGE_OWNER:-your-org}/vnas:${VNAS_VERSION:-latest}
+    build: { context: .., dockerfile: Dockerfile }
+    environment:
+      VNAS_PUBLIC_URL: https://${VNAS_DOMAIN}
+      VNAS_SIGNUP_MODE: ${VNAS_SIGNUP_MODE:-invite}
+      VNAS_TRUSTED_PROXIES: 172.16.0.0/12
+      VNAS_DEFAULT_QUOTA_BYTES: ${VNAS_DEFAULT_QUOTA_BYTES:-0}
+      VNAS_ALERT_WEBHOOK: ${VNAS_ALERT_WEBHOOK:-}
+      VNAS_METRICS_ADDR: :9090
+    volumes:
+      - vnas-data:/data
+      # Big disks: bind-mount the blob store elsewhere, e.g. a ZFS/btrfs dataset or NFS/SMB share
+      # - /mnt/storage/vnas-blobs:/data/blobs
+    networks: [internal]
+
+  caddy:
+    <<: *hardening
+    image: caddy:2.8.4-alpine
+    cap_add: [NET_BIND_SERVICE]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      VNAS_DOMAIN: ${VNAS_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [internal, public]
+    depends_on: [vnasd]
+
+  ollama:
+    <<: *hardening
+    profiles: [ai]
+    image: ollama/ollama:0.4.7
+    read_only: false
+    volumes: [ollama:/root/.ollama]
+    networks: [internal]
+    # GPU: uncomment for NVIDIA
+    # deploy: { resources: { reservations: { devices: [{ capabilities: [gpu] }] } } }
+
+  agent:
+    <<: *hardening
+    profiles: [ai]
+    build: { context: .., dockerfile: deploy/agent.Dockerfile }
+    environment:
+      VNAS_URL: http://vnasd:8080
+      AGENT_EMAIL: ${AGENT_EMAIL}
+      AGENT_PASSWORD_FILE: /run/secrets/agent_password
+      LLM_PROVIDER: ollama
+      LLM_BASE_URL: http://ollama:11434
+      LLM_MODEL: ${LLM_MODEL:-llama3.1:8b}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      AGENT_ALLOWED_ORIGINS: https://${VNAS_DOMAIN},tauri://localhost,http://tauri.localhost
+    secrets: [agent_password]
+    volumes: [agent-state:/state]
+    networks: [internal]
+    depends_on: [vnasd, ollama]
+
+secrets:
+  agent_password:
+    file: ./secrets/agent_password.txt
+
+networks:
+  # vnasd, ollama and agent have no direct internet access. If VNAS_ALERT_WEBHOOK points
+  # outside, either run ntfy/Gotify on this network or add `public` to vnasd's networks.
+  internal: { internal: true }
+  public: {}
+
+volumes:
+  vnas-data:
+  caddy-data:
+  caddy-config:
+  ollama:
+  agent-state:

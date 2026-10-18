@@ -1,0 +1,140 @@
+/**
+ * Full client ↔ server test. Runs only when VNAS_E2E_URL points at a fresh
+ * vnasd (VNAS_SIGNUP_MODE=open), e.g.:
+ *   VNAS_DATA_DIR=$(mktemp -d) VNAS_SIGNUP_MODE=open vnasd &
+ *   VNAS_E2E_URL=http://127.0.0.1:8080 npm test -w packages/core
+ */
+import { beforeAll, describe, expect, it } from "vitest";
+import { Api, MemoryStore, SyncEngine, Vnas, openShareLink, random, randomId, ready, type NotePayload, type SecretPayload } from "../src/index.js";
+
+import { randomBytes } from "node:crypto";
+
+const URL_ = process.env.VNAS_E2E_URL;
+const bulk = (n: number) => new Uint8Array(randomBytes(n)); // libsodium's RNG is slow for multi-MB test data
+const same = (a: Uint8Array, b: Uint8Array) => Buffer.from(a).equals(Buffer.from(b)); // toEqual is very slow on MB arrays
+const kdf = () => ({ alg: "argon2id" as const, salt: random(16), memKiB: 65536, iterations: 3, parallelism: 1 as const });
+
+async function account(email: string) {
+  const api = new Api(URL_!);
+  const reg = await Vnas.signup(api, { email, password: "pw-" + email, kdf: kdf() });
+  return { reg, device: (name: string) => login(email, name) };
+}
+
+async function login(email: string, name: string) {
+  const r = await Vnas.login(new Api(URL_!), { email, password: "pw-" + email, device: { id: randomId(), name, platform: "test" } });
+  if (r.kind !== "ok") throw new Error("unexpected MFA");
+  return r.client;
+}
+
+describe.skipIf(!URL_)("e2e against vnasd", () => {
+  beforeAll(ready);
+  const tag = Date.now().toString(36);
+
+  it("notes, vault, files, sharing, links, recovery", async () => {
+    const alice = await account(`alice-${tag}@test`);
+    const a = await alice.device("laptop");
+    const spaces = await a.spaces();
+    const drive = spaces.find((s) => s.kind === "drive")!, vault = spaces.find((s) => s.kind === "vault")!, notes = spaces.find((s) => s.kind === "notes")!;
+    expect(drive.name).toBe("My Drive");
+
+    // Notes CRUD
+    const n = await a.create<NotePayload>(notes.id, "note", { name: "Ideas", tags: ["work"] }, { format: "markdown", body: "# hi" });
+    const n2 = await a.update(n, { payload: { format: "markdown", body: "# hi there" } });
+    expect((await a.list(notes.id)).find((x) => x.raw.id === n.raw.id)!.payload).toEqual({ format: "markdown", body: "# hi there" });
+    await a.trash(n2);
+    expect((await a.list(notes.id)).some((x) => x.raw.id === n.raw.id)).toBe(false);
+    expect((await a.list(notes.id, null, { trash: true })).some((x) => x.raw.id === n.raw.id)).toBe(true);
+
+    // Vault CRUD — server stores ciphertext only
+    const secret = await a.create<SecretPayload>(vault.id, "secret", { name: "Bank", url: "https://bank.example" },
+      { type: "login", fields: { username: { value: "alice", updatedAt: Date.now() }, password: { value: "s3cr3t-P@ss", updatedAt: Date.now(), concealed: true } } });
+    const raw = await a.api.getItem(secret.raw.id);
+    expect(JSON.stringify(raw)).not.toContain("s3cr3t");
+    expect(JSON.stringify(raw)).not.toContain("Bank");
+
+    // Files: two chunks, new version reuses unchanged chunk
+    const data = bulk(5 * 1024 * 1024);
+    const f = await a.uploadFile(drive.id, "photo.bin", data);
+    expect(same(await a.downloadFile(f.raw), data)).toBe(true);
+    data[data.length - 1]! ^= 0xff;
+    const f2 = await a.uploadFile(drive.id, "photo.bin", data, { existing: f.raw });
+    expect(f2.raw.currentVersion).toBe(2);
+    expect(same(await a.downloadFile(f2.raw), data)).toBe(true);
+    expect((await a.api.versions(f.raw.id)).versions).toHaveLength(2);
+
+    // Share the drive with Bob as viewer
+    const bobAcct = await account(`bob-${tag}@test`);
+    const b = await bobAcct.device("phone");
+    await a.share(drive.id, `bob-${tag}@test`, "viewer");
+    const bSpaces = await b.spaces();
+    expect(bSpaces.some((s) => s.id === drive.id && s.role === "viewer")).toBe(true);
+    expect(same(await b.downloadFile(f2.raw), data)).toBe(true);
+
+    // Unshare → key rotates; new content uses epoch 2 that Bob never received
+    await a.unshare(drive.id, b.userId);
+    await a.spaces();
+    const after = await a.create(drive.id, "folder", { name: "after-revoke" });
+    expect(after.raw.keyEpoch).toBe(2);
+    expect(same(await a.downloadFile(f2.raw), data)).toBe(true); // old epoch still readable by members
+
+    // E2EE link
+    const small = await a.uploadFile(drive.id, "hello.txt", new TextEncoder().encode("hello link"));
+    const link = await a.createLink(small.raw, 1);
+    const opened = await openShareLink(new Api(URL_!), link);
+    expect(new TextDecoder().decode(opened.data!)).toBe("hello link");
+
+    // Recovery key resets the password; data stays readable
+    await Vnas.recover(new Api(URL_!), { email: `alice-${tag}@test`, recoveryKey: alice.reg.recoveryKey, newPassword: "pw-new", kdf: kdf() });
+    const r = await Vnas.login(new Api(URL_!), { email: `alice-${tag}@test`, password: "pw-new", device: { id: randomId(), name: "new", platform: "test" } });
+    if (r.kind !== "ok") throw new Error("mfa");
+    await r.client.spaces();
+    expect(same(await r.client.downloadFile(f2.raw), data)).toBe(true);
+  }, 60_000);
+
+  it("offline edits on two devices: notes fork, vault fields merge", async () => {
+    const acct = await account(`carol-${tag}@test`);
+    const d1 = await acct.device("desktop"), d2 = await acct.device("mobile");
+    const s1 = new MemoryStore(), s2 = new MemoryStore();
+    const conflicts: string[] = [];
+    const e1 = new SyncEngine(d1, s1), e2 = new SyncEngine(d2, s2, { onConflict: (_, note) => conflicts.push(note) });
+    const notes = (await d1.spaces()).find((s) => s.kind === "notes")!;
+    const vault = (await d1.spaces()).find((s) => s.kind === "vault")!;
+    await d2.spaces();
+    await e1.sync(); await e2.sync();
+
+    await e1.enqueue(d1.prepareCreate(notes.id, "note", { name: "Shopping" }, { format: "markdown", body: "milk" }));
+    const now = Date.now();
+    await e1.enqueue(d1.prepareCreate(vault.id, "secret", { name: "Wifi" }, { type: "login", fields: { password: { value: "one", updatedAt: now }, ssid: { value: "home", updatedAt: now } } }));
+    await e1.sync(); await e2.sync();
+    const note2 = [...s2.items.values()].find((i) => i.kind === "note")!;
+    const sec2 = [...s2.items.values()].find((i) => i.kind === "secret")!;
+    expect(d2.decrypt<NotePayload>(note2).payload!.body).toBe("milk");
+
+    // Both devices go offline and edit the same items.
+    e1.online = false; e2.online = false;
+    const note1 = [...s1.items.values()].find((i) => i.kind === "note")!;
+    const sec1 = [...s1.items.values()].find((i) => i.kind === "secret")!;
+    const p1 = d1.decrypt<SecretPayload>(sec1).payload!;
+    const p2 = d2.decrypt<SecretPayload>(sec2).payload!;
+    await s1.pushOp(d1.prepareUpdate(note1, { payload: { format: "markdown", body: "milk, eggs" } }));
+    await s1.pushOp(d1.prepareUpdate(sec1, { payload: { ...p1, fields: { ...p1.fields, password: { value: "two", updatedAt: now + 1000 } } } }));
+    await s2.pushOp(d2.prepareUpdate(note2, { payload: { format: "markdown", body: "milk, bread" } }));
+    await s2.pushOp(d2.prepareUpdate(sec2, { payload: { ...p2, fields: { ...p2.fields, ssid: { value: "home-5g", updatedAt: now + 2000 } } } }));
+
+    await e1.sync(); await e2.sync(); await e1.sync();
+    const finalNotes = [...s1.items.values()].filter((i) => i.kind === "note" && !i.deletedAt).map((i) => d1.decrypt<NotePayload>(i).payload!.body).sort();
+    expect(finalNotes).toEqual(["milk, bread", "milk, eggs"]); // nothing lost: conflict copy created
+    const sec = d1.decrypt<SecretPayload>([...s1.items.values()].find((i) => i.kind === "secret")!).payload!;
+    expect(sec.fields.password!.value).toBe("two");
+    expect(sec.fields.ssid!.value).toBe("home-5g");
+    expect(conflicts.length).toBe(2);
+    expect(s1.ops.length + s2.ops.length).toBe(0);
+
+    // Offline unlock: cached bundle + cached spaces + cached ciphertext, server unreachable.
+    const offline = Vnas.unlockOffline(new Api("http://127.0.0.1:9"), d1.bundle!, `pw-carol-${tag}@test`);
+    offline.ingestSpaces(d1.lastRawSpaces);
+    const cachedNote = [...s1.items.values()].find((i) => i.kind === "note" && !i.deletedAt)!;
+    expect(offline.decrypt<NotePayload>(cachedNote).payload!.body).toMatch(/^milk/);
+    expect(() => Vnas.unlockOffline(new Api("http://127.0.0.1:9"), d1.bundle!, "wrong")).toThrow(/decryption failed/);
+  }, 60_000);
+});

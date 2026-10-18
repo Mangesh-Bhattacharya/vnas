@@ -1,0 +1,23 @@
+{
+  "name": "vnas",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Self-hosted, end-to-end encrypted virtual NAS: files, notes, password vault, AI assistant",
+  "license": "AGPL-3.0-or-later",
+  "workspaces": [
+    "packages/core",
+    "packages/ai",
+    "apps/web",
+    "apps/agent"
+  ],
+  "scripts": {
+    "build": "npm run build -w packages/core -w packages/ai && npm run build -w apps/web",
+    "test": "npm test -w packages/core -w packages/ai",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "dev:web": "npm run dev -w apps/web",
+    "dev:agent": "npm run dev -w apps/agent"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

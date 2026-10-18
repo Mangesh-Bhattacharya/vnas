@@ -1,0 +1,47 @@
+# Bare-metal Linux install without Docker:
+#   sudo useradd --system --home /var/lib/vnas --shell /usr/sbin/nologin vnas
+#   sudo install -m 0755 vnasd /usr/local/bin/ && sudo install -d -o vnas -g vnas -m 0700 /var/lib/vnas
+#   sudo cp vnasd.service /etc/systemd/system/ && sudo systemctl enable --now vnasd
+[Unit]
+Description=vNAS server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=vnas
+Group=vnas
+Environment=VNAS_ADDR=127.0.0.1:8080
+Environment=VNAS_DATA_DIR=/var/lib/vnas
+Environment=VNAS_WEB_DIR=/usr/local/share/vnas/web
+Environment=VNAS_PUBLIC_URL=https://nas.example.org
+EnvironmentFile=-/etc/vnas/vnasd.env
+ExecStart=/usr/local/bin/vnasd serve
+Restart=on-failure
+
+# Sandboxing
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/vnas
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

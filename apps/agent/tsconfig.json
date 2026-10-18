@@ -1,0 +1,5 @@
+{
+  "extends": "../../packages/core/tsconfig.json",
+  "compilerOptions": { "outDir": "dist", "rootDir": "src", "lib": ["ES2022"], "types": ["node"] },
+  "include": ["src"]
+}
