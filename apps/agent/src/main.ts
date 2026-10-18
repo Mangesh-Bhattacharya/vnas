@@ -106,7 +106,8 @@ async function main() {
   createServer(async (req, res) => {
     const origin = req.headers.origin;
     if (origin && origins.has(origin)) {
-      res.setHeader("Access-Control-Allow-Origin", origin);
+      // Echoed only after an exact match against the AGENT_ALLOWED_ORIGINS allowlist.
+      res.setHeader("Access-Control-Allow-Origin", origin); // nosemgrep: javascript.express.security.cors-misconfiguration.cors-misconfiguration
       res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
       res.setHeader("Vary", "Origin");
     }

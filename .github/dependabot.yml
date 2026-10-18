@@ -1,7 +1,8 @@
 version: 2
+# cooldown: only propose releases that have been public for 14 days (supply-chain buffer).
 updates:
-  - { package-ecosystem: gomod, directory: /server, schedule: { interval: weekly }, groups: { go: { patterns: ["*"] } } }
-  - { package-ecosystem: npm, directory: /, schedule: { interval: weekly }, groups: { npm-minor: { update-types: [minor, patch] } } }
-  - { package-ecosystem: cargo, directory: /apps/desktop/src-tauri, schedule: { interval: weekly } }
-  - { package-ecosystem: docker, directory: /, schedule: { interval: weekly } }
-  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly } }
+  - { package-ecosystem: gomod, directory: /server, schedule: { interval: weekly }, cooldown: { default-days: 14 }, groups: { go: { patterns: ["*"] } } }
+  - { package-ecosystem: npm, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 14 }, groups: { npm-minor: { update-types: [minor, patch] } } }
+  - { package-ecosystem: cargo, directory: /apps/desktop/src-tauri, schedule: { interval: weekly }, cooldown: { default-days: 14 } }
+  - { package-ecosystem: docker, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 14 } }
+  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 14 } }
