@@ -1,5 +1,5 @@
 # vnas-agent: the always-on AI assistant (runs as its own least-privilege vNAS account).
-FROM node:22.11.0-alpine3.20 AS build
+FROM node:22.23.3-alpine3.23 AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
@@ -11,7 +11,7 @@ COPY packages packages
 COPY apps/agent apps/agent
 RUN npm run build -w packages/core -w packages/ai -w apps/agent && npm prune --omit=dev
 
-FROM node:22.11.0-alpine3.20
+FROM node:22.23.3-alpine3.23
 WORKDIR /app
 # node_modules/@vnas/* are workspace symlinks into packages/, so keep the same layout.
 COPY --from=build /src/node_modules node_modules

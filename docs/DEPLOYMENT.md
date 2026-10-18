@@ -2,7 +2,7 @@
 
 ## 1. Local development
 
-Prerequisites: **Go 1.23+**, **Node 22+**. Optional: Rust (desktop), Android Studio / Xcode (mobile), Docker.
+Prerequisites: **Go 1.26+**, **Node 22+**. Optional: Rust (desktop), Android Studio / Xcode (mobile), Docker.
 
 ```bash
 git clone <repo> vnas && cd vnas

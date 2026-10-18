@@ -125,7 +125,13 @@ func serve() error {
 	if addr := os.Getenv("VNAS_METRICS_ADDR"); addr != "" { // keep metrics off the public listener
 		mux := http.NewServeMux()
 		mux.HandleFunc("/metrics", o.Metrics)
-		go http.ListenAndServe(addr, mux)
+		ms := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+		go func() {
+			if err := ms.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("metrics listener", "err", err)
+			}
+		}()
+		defer ms.Close()
 	}
 
 	srv := &http.Server{

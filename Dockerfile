@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # vNAS server image: static Go binary + built web client on distroless (no shell, no package manager).
 
-FROM node:22.11.0-alpine3.20 AS web
+FROM node:22.23.3-alpine3.23 AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
@@ -13,7 +13,7 @@ COPY packages/core packages/core
 COPY apps/web apps/web
 RUN npm run build -w packages/core && npm run build -w apps/web
 
-FROM golang:1.23.4-alpine3.20 AS server
+FROM golang:1.27.2-alpine3.23 AS server
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download && go mod verify

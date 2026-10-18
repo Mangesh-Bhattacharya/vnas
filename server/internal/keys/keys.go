@@ -29,7 +29,7 @@ type Server struct {
 // To use an external secret store, mount the file from it and point VNAS_DATA_DIR there.
 func LoadOrCreate(dir string) (*Server, error) {
 	path := filepath.Join(dir, "server-keys.json")
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- dir is the operator-configured data directory, not user input
 	if errors.Is(err, os.ErrNotExist) {
 		k := &Server{HMACKey: Random(32), SealKey: Random(32)}
 		_, k.AuditKey, _ = ed25519.GenerateKey(rand.Reader)

@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "bin": { "vnas-agent": "dist/main.js" },
+  "bin": {
+    "vnas-agent": "dist/main.js"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -15,7 +17,7 @@
     "@vnas/core": "0.1.0"
   },
   "devDependencies": {
-    "@types/node": "22.10.2",
+    "@types/node": "22.20.5",
     "typescript": "5.7.2"
   }
 }

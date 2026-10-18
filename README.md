@@ -36,7 +36,7 @@ notes or passwords. A stolen server disk, a malicious host, or a leaked backup r
 ## Quick start (development)
 
 ```bash
-# prerequisites: Go 1.23+, Node 22+
+# prerequisites: Go 1.26+, Node 22+
 npm ci
 npm run build                          # core, ai, web
 cd server && go test ./... && go build -o ../vnasd ./cmd/vnasd && cd ..

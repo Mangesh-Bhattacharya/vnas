@@ -94,7 +94,7 @@ func (l *Local) Get(_ context.Context, key string) (io.ReadCloser, int64, error)
 	if err != nil {
 		return nil, 0, err
 	}
-	f, err := os.Open(p)
+	f, err := os.Open(p) // #nosec G304 -- p is built by path(), which only accepts hex keys matching keyRe
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, 0, ErrNotFound
 	}
