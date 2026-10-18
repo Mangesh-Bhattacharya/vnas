@@ -13,7 +13,7 @@ COPY packages/core packages/core
 COPY apps/web apps/web
 RUN npm run build -w packages/core && npm run build -w apps/web
 
-FROM golang:1.23.4-alpine3.20 AS server
+FROM golang:1.24.3-alpine3.20 AS server
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download && go mod verify
