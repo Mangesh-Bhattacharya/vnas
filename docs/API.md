@@ -71,6 +71,10 @@ Allowed kinds per space: drive → folder/file · vault → folder/secret · not
 **Password vault CRUD** is this API on a `vault` space with `kind: "secret"`. Payload (encrypted):
 `{type: "login", fields: {username: {value, updatedAt}, password: {value, updatedAt, concealed:true}, url, totp, notes}}`.
 **Notes CRUD** uses a `notes` space with `kind: "note"` and payload `{format: "markdown", body}`.
+**Organization directory** (Admin, Board of Directors, IT, on-site/off-site technicians, clients) uses a `records` space
+with `kind: "record"` and `encPayload.schema = "vnas.directory.v1"`; the fixed field set (name, role, phone numbers,
+one address, email, and company size for clients) is a client-side convention only — see `packages/core/src/directory.ts`
+and the `Directory` page in the web client. No server change: it's ciphertext like every other record.
 
 ## Files
 

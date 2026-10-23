@@ -5,7 +5,10 @@
  *   VNAS_E2E_URL=http://127.0.0.1:8080 npm test -w packages/core
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import { Api, MemoryStore, SyncEngine, Vnas, openShareLink, random, randomId, ready, type NotePayload, type SecretPayload } from "../src/index.js";
+import {
+  Api, MemoryStore, SyncEngine, Vnas, directoryData, directoryMeta, directoryPayload, openShareLink, random, randomId, ready,
+  type DirectoryEntryData, type NotePayload, type RecordPayload, type SecretPayload,
+} from "../src/index.js";
 
 import { randomBytes } from "node:crypto";
 
@@ -137,4 +140,46 @@ describe.skipIf(!URL_)("e2e against vnasd", () => {
     expect(offline.decrypt<NotePayload>(cachedNote).payload!.body).toMatch(/^milk/);
     expect(() => Vnas.unlockOffline(new Api("http://127.0.0.1:9"), d1.bundle!, "wrong")).toThrow(/decryption failed/);
   }, 60_000);
+
+  it("directory: roles and clients stored and read back as ciphertext-only records", async () => {
+    const dana = await account(`dana-${tag}@test`);
+    const a = await dana.device("laptop");
+    const dir = await a.createSpace("records", "Directory");
+
+    const people: DirectoryEntryData[] = [
+      { role: "admin", firstName: "Priya", lastName: "Shah", phones: [{ label: "office", number: "+1 555 010 2000" }], email: "priya@org.example" },
+      { role: "board", firstName: "Omar", lastName: "Haddad", phones: [] },
+      { role: "technician_onsite", firstName: "Lee", lastName: "Park", phones: [{ label: "mobile", number: "+1 555 010 2100" }] },
+      {
+        role: "client", firstName: "Jordan", lastName: "Reyes", email: "jordan@acme.example", companySize: "50-200",
+        phones: [{ label: "office", number: "+1 555 010 2200" }, { label: "mobile", number: "+1 555 010 2201" }],
+        address: { type: "office", line1: "1 Industrial Way", city: "Springfield" },
+      },
+    ];
+    for (const p of people) {
+      const created = await a.create<RecordPayload>(dir.id, "record", directoryMeta(p), directoryPayload(p));
+      expect(directoryData(created.payload)).toEqual(p);
+    }
+
+    const listed = await a.list(dir.id);
+    expect(listed).toHaveLength(people.length);
+    const client = listed.map((i) => directoryData(i.payload)).find((d) => d?.role === "client")!;
+    expect(client.companySize).toBe("50-200");
+    expect(client.phones).toHaveLength(2);
+    expect(client.address?.city).toBe("Springfield");
+
+    // The server only ever stores ciphertext — not even role names or emails.
+    const raw = await a.api.getItem(listed[0]!.raw.id);
+    expect(JSON.stringify(raw)).not.toMatch(/Priya|Shah|Reyes|acme\.example|50-200/);
+
+    // Edit: promote the on-site technician to IT, and confirm the update round-trips.
+    const tech = listed.find((i) => directoryData(i.payload)?.lastName === "Park")!;
+    const updatedData: DirectoryEntryData = { ...directoryData(tech.payload)!, role: "it" };
+    const updated = await a.update<RecordPayload>(tech, { meta: directoryMeta(updatedData), payload: directoryPayload(updatedData) });
+    expect(directoryData(updated.payload)?.role).toBe("it");
+
+    // Remove: trashing drops the entry from the normal listing.
+    await a.trash(listed.find((i) => directoryData(i.payload)?.role === "board")!);
+    expect((await a.list(dir.id)).some((i) => directoryData(i.payload)?.lastName === "Haddad")).toBe(false);
+  }, 30_000);
 });

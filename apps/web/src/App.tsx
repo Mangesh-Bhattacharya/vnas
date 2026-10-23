@@ -7,11 +7,13 @@ import { Vault } from "./pages/Vault";
 import { Assistant } from "./pages/Assistant";
 import { Settings } from "./pages/Settings";
 import { Admin } from "./pages/Admin";
+import { Directory } from "./pages/Directory";
 import { SharedLink } from "./pages/SharedLink";
 
-type Tab = "drive" | "notes" | "vault" | "assistant" | "settings" | "admin";
+type Tab = "drive" | "notes" | "vault" | "directory" | "assistant" | "settings" | "admin";
 const TABS: { id: Tab; label: string; admin?: boolean }[] = [
   { id: "drive", label: "Drive" }, { id: "notes", label: "Notes" }, { id: "vault", label: "Passwords" },
+  { id: "directory", label: "Directory" },
   { id: "assistant", label: "Assistant" }, { id: "settings", label: "Settings" }, { id: "admin", label: "Admin", admin: true },
 ];
 const AUTO_LOCK_MS = 15 * 60 * 1000;
@@ -57,6 +59,7 @@ export function App() {
         {tab === "drive" && <Drive s={session} />}
         {tab === "notes" && <Notes s={session} />}
         {tab === "vault" && <Vault s={session} />}
+        {tab === "directory" && <Directory s={session} />}
         {tab === "assistant" && <Assistant s={session} />}
         {tab === "settings" && <Settings s={session} onLock={lock} />}
         {tab === "admin" && <Admin s={session} />}
