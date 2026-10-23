@@ -6,8 +6,8 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import {
-  Api, MemoryStore, SyncEngine, Vnas, directoryData, directoryMeta, directoryPayload, openShareLink, random, randomId, ready,
-  type DirectoryEntryData, type NotePayload, type RecordPayload, type SecretPayload,
+  Api, MemoryStore, SyncEngine, Vnas, directoryData, directoryMeta, directoryPayload, getIntakeConfig, openShareLink, random, randomId, ready,
+  submitIntakeFiles, submitIntakeRecord, type DirectoryEntryData, type NotePayload, type RecordPayload, type SecretPayload,
 } from "../src/index.js";
 
 import { randomBytes } from "node:crypto";
@@ -182,4 +182,62 @@ describe.skipIf(!URL_)("e2e against vnasd", () => {
     await a.trash(listed.find((i) => directoryData(i.payload)?.role === "board")!);
     expect((await a.list(dir.id)).some((i) => directoryData(i.payload)?.lastName === "Haddad")).toBe(false);
   }, 30_000);
+
+  it("intake link: anonymous submission, owner decrypts and promotes; rotation reissues intake keys", async () => {
+    const dan = await account(`dan-${tag}@test`);
+    const a = await dan.device("laptop");
+    const drive = (await a.spaces()).find((s) => s.kind === "drive")!;
+    const recordsSpace = await a.createSpace("records", "Inspections");
+    const anon = new Api(URL_!);
+
+    // ---- a "records" link: a fire-alarm customer submits an inspection request ----
+    const folder = await a.create(recordsSpace.id, "folder", { name: "Submissions" });
+    const link = await a.createIntakeLink(recordsSpace.id, folder.raw.id, { fields: ["name", "email", "message"] }, { maxSubmissions: 5 });
+    const cfg = await getIntakeConfig(anon, link.token);
+    expect(cfg.spaceKind).toBe("records");
+
+    const submitted = { name: "Acme Fire & Safety", email: "ops@acme.example", message: "Annual inspection report attached" };
+    const { submissionId } = await submitIntakeRecord(anon, link.token, cfg.publicKey, submitted);
+
+    // The owner's client must unwrap the intake link's key before it can read the submission.
+    const { links } = await a.listIntakeLinks(recordsSpace.id);
+    const linkRow = links.find((l) => l.id === link.id)!;
+    a.ingestIntakeLink(recordsSpace.id, linkRow);
+
+    const pending = await a.list(recordsSpace.id, folder.raw.id, { intake: "pending" });
+    const sub = pending.find((x) => x.raw.id === submissionId)!;
+    expect(sub.raw.wrapScheme).toBe("intake");
+    expect(sub.raw.aiIndexable).toBe(false); // never auto-indexed by the AI assistant before a human reviews it
+    expect((sub.payload as RecordPayload).data).toEqual(submitted);
+    expect((await a.list(recordsSpace.id, folder.raw.id)).some((x) => x.raw.id === submissionId)).toBe(false); // hidden by default
+
+    const promoted = await a.promoteSubmission(sub.raw, { aiIndexable: true });
+    expect(promoted.raw.wrapScheme).toBe("space");
+    expect(promoted.raw.aiIndexable).toBe(true);
+    expect((await a.list(recordsSpace.id, folder.raw.id)).some((x) => x.raw.id === submissionId)).toBe(true); // visible once promoted
+
+    // ---- a "drive" link: the same customer attaches a document ----
+    const driveFolder = await a.create(drive.id, "folder", { name: "Dropbox" });
+    const dlink = await a.createIntakeLink(drive.id, driveFolder.raw.id, { fields: ["name"] });
+    const dcfg = await getIntakeConfig(anon, dlink.token);
+    expect(dcfg.spaceKind).toBe("drive");
+    const report = new TextEncoder().encode("inspection report contents");
+    const { submissionId: folderSubId } = await submitIntakeFiles(anon, dlink.token, dcfg.publicKey, "Acme submission", [{ name: "report.txt", mime: "text/plain", data: report }]);
+
+    const { links: dlinks } = await a.listIntakeLinks(drive.id);
+    a.ingestIntakeLink(drive.id, dlinks.find((l) => l.id === dlink.id)!);
+    const subFiles = await a.list(drive.id, folderSubId, { intake: "all" });
+    expect(subFiles).toHaveLength(1);
+    expect(same(await a.downloadFile(subFiles[0]!.raw), report)).toBe(true);
+
+    // ---- rotating the space key reissues a fresh intake keypair, not just a re-wrap ----
+    await a.rotateSpaceKey(recordsSpace.id);
+    const { links: linksAfter } = await a.listIntakeLinks(recordsSpace.id);
+    const rotated = linksAfter.find((l) => l.id === link.id)!;
+    expect(rotated.publicKey).not.toBe(linkRow.publicKey);
+    expect(rotated.keyEpoch).toBeGreaterThan(linkRow.keyEpoch);
+    // The link's URL/token keeps working — submitters always fetch the live public key.
+    const cfg2 = await getIntakeConfig(anon, link.token);
+    expect(cfg2.publicKey).toBe(rotated.publicKey);
+  }, 60_000);
 });

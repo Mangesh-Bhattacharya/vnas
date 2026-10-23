@@ -54,14 +54,18 @@ Item JSON:
 { "id": "…", "spaceId": "…", "parentId": null, "kind": "note",
   "encMeta": "…", "wrappedItemKey": "…", "keyEpoch": 1, "encPayload": "…",
   "currentVersion": 0, "sizeBytes": 812, "revision": 1042, "deletedAt": null,
-  "createdAt": 1760000000, "updatedAt": 1760000000, "updatedBy": "…", "updatedDevice": "…" }
+  "createdAt": 1760000000, "updatedAt": 1760000000, "updatedBy": "…", "updatedDevice": "…",
+  "wrapScheme": "space", "intakeStatus": null, "intakeLinkId": null, "aiIndexable": true }
 ```
 Allowed kinds per space: drive → folder/file · vault → folder/secret · notes → folder/note · records → folder/record.
 `encPayload` (≤ 1 MiB) carries notes, vault entries and records; files use versions.
+`wrapScheme` is `"space"` (normal, symmetric under the space key) or `"intake"` (sealed to an intake link's keypair — see
+[Intake links](#intake-links) below); `intakeStatus` is `null` except for intake-created items (`pending`/`accepted`/`rejected`);
+`aiIndexable` gates whether the AI assistant may index the item (also a general per-item opt-out — see docs/AI.md).
 
 | | |
 |---|---|
-| `GET /spaces/{sid}/items?parent=&kind=&deleted=only\|include&all=1` | → `{items:[…]}` |
+| `GET /spaces/{sid}/items?parent=&kind=&deleted=only\|include&all=1&intake=pending\|all` | → `{items:[…]}`. `intake` defaults to hiding pending intake submissions; `pending` shows only those |
 | `POST /spaces/{sid}/items` | `{id, parentId?, kind, encMeta, wrappedItemKey, keyEpoch, encPayload?}` → `201 item` |
 | `GET /items/{id}` | → item (vault reads are audited) |
 | `PUT /items/{id}` | `{baseRevision, parentId?, moveToRoot?, encMeta?, wrappedItemKey?, keyEpoch?, encPayload?}` → item, or **409 conflict** |
@@ -106,6 +110,38 @@ Only the latest change per item is returned. `op ∈ upsert | delete | restore |
 | `GET /public/links/{token}` | no auth → `{kind, encMeta, encBundle, encPayload?, version?}` |
 | `GET /public/links/{token}/chunks/{cid}` | chunks of the current version only |
 
+## Intake links
+
+Let an anonymous visitor (no account) deposit a record and/or documents into a `drive` or `records` space — e.g. a vendor
+collecting a customer's inspection report or incident form — without the server ever seeing plaintext. The submitter's
+client seals every item key to the link's own X25519 keypair (`crypto_box_seal`) instead of the space key, which it never
+has. Submissions land as normal items with `intakeStatus: "pending"` and `aiIndexable: false`; the owner reviews, decrypts
+and **promotes** them (or just trashes/rejects them like any other item). See docs/SECURITY.md T12 for the threat model,
+including the residual risk around a removed member and a static intake keypair, and why `rotateSpaceKey` also re-keys
+every active intake link.
+
+Management (authenticated, space member):
+
+| | |
+|---|---|
+| `POST /spaces/{sid}/intake-links` | owner/editor on a `drive`/`records` space: `{parentId, publicKey, wrappedIntakeKey, keyEpoch, formSchema, expiresAt, maxSubmissions?, maxSubmissionBytes}` → `{id, token, url}` |
+| `GET /spaces/{sid}/intake-links` | → `{links:[{id, parentId, createdBy, publicKey, wrappedIntakeKey, keyEpoch, formSchema, maxSubmissions, submissionsCount, maxSubmissionBytes, bytesReceived, expiresAt, revoked, createdAt}]}` |
+| `POST /intake-links/{lid}/revoke` | → 204 |
+| `POST /intake-links/{lid}/rotate-key` | `{publicKey, wrappedIntakeKey, keyEpoch}` → 204 |
+| `POST /items/{id}/promote-intake` | `{baseRevision, wrappedItemKey, keyEpoch, aiIndexable}` → item; flips `wrapScheme` to `"space"` and `intakeStatus` to `"accepted"` |
+
+Public (no auth; stricter per-IP and per-link rate limits than share links, since this is a write surface):
+
+| | |
+|---|---|
+| `GET /intake/{token}` | → `{spaceKind, publicKey, formSchema, maxSubmissionBytes, maxFiles, maxChunkBytes, expiresAt}` |
+| `POST /intake/{token}/chunks/missing` | `{ids:[…]}` → `{missing:[…]}` |
+| `PUT /intake/{token}/chunks/{cid}` | same shape as the authenticated chunk upload |
+| `POST /intake/{token}/submissions` | `{submissionId, record?:{…}}` for a `records` link, or `{submissionId, folder:{…}, files:[…]}` for a `drive` link → `201 {submissionId}` |
+
+Unknown, revoked, expired or exhausted links all collapse to the same `404 intake_gone`, matching share links' probing
+resistance. `secret` and `folder`-as-top-level items are never reachable from this path.
+
 ## Admin (`role=admin`)
 
 | | |
@@ -126,7 +162,7 @@ Only the latest change per item is returned. `op ∈ upsert | delete | restore |
 | | |
 |---|---|
 | `GET /v1/status` | indexed documents, visible spaces, provider, locality, policy |
-| `POST /v1/chat` | `{message, history?:[{role, content}], spaces?:[ids]}` → `{answer, citations:[{docId, title, path}], provider, usedCloud, redactions}` |
+| `POST /v1/chat` | `{message, history?:[{role, content}], spaces?:[ids]}` → `{answer, citations:[{docId, title, path}], provider, usedCloud, redactions, flagged:[{docId, title, signals}]}` — `flagged` lists retrieved documents whose text matched known prompt-injection phrasing; surfaced for visibility, not acted on (docs/AI.md §3) |
 | `POST /v1/summarize` | `{itemId}` → `{summary}` |
 | `GET /v1/suggestions` | → `{suggestions:[{id, tags?, folder?, rename?}]}` |
 | `POST /v1/coach` | `{findings:[{severity, kind, message}]}` (computed on-device, no secrets) → `{advice}` |

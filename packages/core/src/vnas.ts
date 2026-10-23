@@ -2,10 +2,10 @@
  * High-level client: accounts, spaces, items, files, sharing. Encrypts on the
  * way out and decrypts on the way in; the server only ever sees ciphertext.
  */
-import { Api, type Device, type RawItem, type RawSpace } from "./api.js";
+import { Api, type Device, type RawIntakeLink, type RawItem, type RawSpace } from "./api.js";
 import {
   AAD, chunkId, defaultKdf, deriveRecoveryKeys, derivePasswordKeys, formatRecoveryKey, fromB64, newIdentity, open,
-  openJSON, openSealed, parseRecoveryKey, random, randomId, seal, sealJSON, sealToPublicKey, sign, toB64, unwrapIdentity,
+  openJSON, openSealed, parseRecoveryKey, random, randomId, seal, sealJSON, sealToPublicKey, sign, toB64, toHex, unwrapIdentity,
   utf8, verify, wipe, wrapIdentity, type Identity, type KdfParams,
 } from "./crypto.js";
 
@@ -54,11 +54,12 @@ export interface KeyBundle {
 
 export type LoginResult = { kind: "ok"; client: Vnas } | { kind: "mfa"; methods: string[]; verify: (f: { code?: string; recoveryCode?: string }) => Promise<Vnas> };
 
-const CHUNK = 4 * 1024 * 1024;
+export const CHUNK = 4 * 1024 * 1024;
 
 export class Vnas {
   private spaceKeys = new Map<string, Map<number, Uint8Array>>(); // spaceId → epoch → key
   private spaceCache = new Map<string, Space>();
+  private intakeKeys = new Map<string, { boxPk: Uint8Array; boxSk: Uint8Array }>(); // linkId → unwrapped keypair
 
   private constructor(
     readonly api: Api,
@@ -272,11 +273,74 @@ export class Vnas {
     this.spaceKeys.set(spaceId, ring);
     const name = this.spaceCache.get(spaceId)?.name ?? "Shared";
     await this.api.request("PUT", `/spaces/${spaceId}`, { encMeta: toB64(sealJSON(key, { name }, AAD.spaceMeta(spaceId))) });
+
+    // Re-key every active intake link too: a member who was removed and once
+    // recovered an intake link's private key must not be able to read
+    // submissions made through it after this point. Minting a fresh keypair
+    // (not just re-wrapping the old one) is what actually revokes them — the
+    // link's own URL/token is unaffected, since submitters always fetch the
+    // current public key live from GET /intake/{token}.
+    const { links } = await this.api.listIntakeLinks(spaceId);
+    for (const link of links.filter((l) => !l.revoked)) {
+      const kp = newIdentity();
+      const wrappedIntakeKey = seal(key, kp.boxSk, AAD.intakeKey(toHex(kp.boxPk), newEpoch));
+      await this.api.rotateIntakeLinkKey(link.id, { publicKey: toB64(kp.boxPk), wrappedIntakeKey: toB64(wrappedIntakeKey), keyEpoch: newEpoch });
+      wipe(kp.boxSk); wipe(kp.signSk);
+    }
+  }
+
+  // ---------------- intake links ----------------
+
+  /** Create an intake link: an unauthenticated visitor can submit a record
+   * and/or documents into `parentId` without ever seeing the space key. */
+  async createIntakeLink(spaceId: string, parentId: string, formSchema: unknown, opts: {
+    expiresInHours?: number; maxSubmissions?: number; maxSubmissionBytes?: number;
+  } = {}): Promise<{ id: string; token: string; url: string }> {
+    const { key, epoch } = this.spaceKey(spaceId);
+    const kp = newIdentity(); // only the box half is used; sign keys go unused for intake
+    const wrappedIntakeKey = seal(key, kp.boxSk, AAD.intakeKey(toHex(kp.boxPk), epoch));
+    const r = await this.api.createIntakeLink(spaceId, {
+      parentId, publicKey: toB64(kp.boxPk), wrappedIntakeKey: toB64(wrappedIntakeKey), keyEpoch: epoch, formSchema,
+      expiresAt: Math.floor(Date.now() / 1000) + (opts.expiresInHours ?? 24 * 30) * 3600,
+      maxSubmissions: opts.maxSubmissions ?? 0, maxSubmissionBytes: opts.maxSubmissionBytes ?? 50 * 1024 * 1024,
+    });
+    wipe(kp.boxSk); wipe(kp.signSk);
+    return r;
+  }
+
+  listIntakeLinks(spaceId: string) { return this.api.listIntakeLinks(spaceId); }
+  revokeIntakeLink(linkId: string) { return this.api.revokeIntakeLink(linkId); }
+
+  /** Unwrap an intake link's private key so its pending submissions can be
+   * decrypted. Call once per link (after listIntakeLinks) before decrypting. */
+  ingestIntakeLink(spaceId: string, link: RawIntakeLink): void {
+    const { key } = this.spaceKey(spaceId, link.keyEpoch);
+    const pk = fromB64(link.publicKey);
+    const boxSk = open(key, fromB64(link.wrappedIntakeKey), AAD.intakeKey(toHex(pk), link.keyEpoch));
+    this.intakeKeys.set(link.id, { boxPk: pk, boxSk });
+  }
+
+  /** Accept a pending intake submission: re-wrap its item key under the
+   * space's current epoch and flip it to a normal, synced item. Rejecting
+   * needs no dedicated call — just trash() the item as usual. */
+  async promoteSubmission(raw: RawItem, opts: { aiIndexable?: boolean } = {}): Promise<DecryptedItem> {
+    const ik = this.itemKey(raw); // still unwraps via the intake path at this point
+    const { key, epoch } = this.spaceKey(raw.spaceId);
+    const wrappedItemKey = seal(key, ik, AAD.itemKey(raw.id, epoch));
+    const updated = await this.api.promoteIntakeItem(raw.id, {
+      baseRevision: raw.revision, wrappedItemKey: toB64(wrappedItemKey), keyEpoch: epoch, aiIndexable: opts.aiIndexable ?? false,
+    });
+    return this.decrypt(updated);
   }
 
   // ---------------- items ----------------
 
   itemKey(raw: RawItem): Uint8Array {
+    if (raw.wrapScheme === "intake") {
+      const kp = this.intakeKeys.get(raw.intakeLinkId!);
+      if (!kp) throw new Error(`intake link ${raw.intakeLinkId} not loaded — call ingestIntakeLink() first`);
+      return openSealed(fromB64(raw.wrappedItemKey), kp);
+    }
     const { key } = this.spaceKey(raw.spaceId, raw.keyEpoch);
     return open(key, fromB64(raw.wrappedItemKey), AAD.itemKey(raw.id, raw.keyEpoch));
   }
@@ -288,10 +352,11 @@ export class Vnas {
     return { raw, meta, payload };
   }
 
-  async list(spaceId: string, parentId?: string | null, opts: { trash?: boolean } = {}): Promise<DecryptedItem[]> {
+  async list(spaceId: string, parentId?: string | null, opts: { trash?: boolean; intake?: "pending" | "all" } = {}): Promise<DecryptedItem[]> {
     const q: Record<string, string> = {};
     if (parentId) q.parent = parentId;
     if (opts.trash) { q.deleted = "only"; q.all = "1"; }
+    if (opts.intake) q.intake = opts.intake;
     const { items } = await this.api.listItems(spaceId, q);
     return items.map((i) => this.decrypt(i));
   }

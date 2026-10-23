@@ -162,6 +162,8 @@ export const AAD = {
   chunk: (itemId: string, chunkId: string) => `vnas:chunk:${itemId}:${chunkId}`,
   manifest: (itemId: string, version: number) => `vnas:manifest:${itemId}:${version}`,
   link: (itemId: string) => `vnas:link:${itemId}`,
+  /** Wraps an intake link's private key under the space key (see intake.ts). */
+  intakeKey: (linkId: string, epoch: number) => `vnas:intake-key:${linkId}:${epoch}`,
 };
 
 // ---------- asymmetric ----------
@@ -194,9 +196,11 @@ export function unwrapIdentity(amk: Uint8Array, wrapped: Uint8Array, boxPk: Uint
   return { boxPk, signPk, boxSk: buf.slice(0, 32), signSk: buf.slice(32, 96) };
 }
 
-/** Seal a space key to a recipient's public box key (anonymous sender). */
+/** Seal a space key (or, for intake links, an item key) to a recipient's public box key.
+ * The sender needs no identity of their own — this is how an anonymous intake
+ * submitter, with no vNAS account, can still encrypt to a space member. */
 export const sealToPublicKey = (msg: Uint8Array, pk: Uint8Array) => s().crypto_box_seal(msg, pk);
-export const openSealed = (ct: Uint8Array, id: Identity) => s().crypto_box_seal_open(ct, id.boxPk, id.boxSk);
+export const openSealed = (ct: Uint8Array, id: { boxPk: Uint8Array; boxSk: Uint8Array }) => s().crypto_box_seal_open(ct, id.boxPk, id.boxSk);
 
 export const sign = (msg: Uint8Array, sk: Uint8Array) => s().crypto_sign_detached(msg, sk);
 export const verify = (sig: Uint8Array, msg: Uint8Array, pk: Uint8Array) => s().crypto_sign_verify_detached(sig, msg, pk);

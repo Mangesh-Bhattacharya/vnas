@@ -21,16 +21,23 @@ import (
 )
 
 type Service struct {
-	db         *sql.DB
-	cfg        *config.Config
-	blobs      storage.BlobStore
-	audit      *audit.Log
-	publicRate *httpx.Limiter
-	trusted    []*net.IPNet
+	db             *sql.DB
+	cfg            *config.Config
+	blobs          storage.BlobStore
+	audit          *audit.Log
+	publicRate     *httpx.Limiter
+	intakeRate     *httpx.Limiter // per-IP, the intake public surface (write, not just read)
+	intakeLinkRate *httpx.Limiter // per-link bucket, so one leaked link can't be hammered via IP rotation
+	trusted        []*net.IPNet
 }
 
 func NewService(d *sql.DB, cfg *config.Config, b storage.BlobStore, a *audit.Log, trusted []*net.IPNet) *Service {
-	return &Service{db: d, cfg: cfg, blobs: b, audit: a, publicRate: httpx.NewLimiter(60, 30), trusted: trusted}
+	return &Service{
+		db: d, cfg: cfg, blobs: b, audit: a, trusted: trusted,
+		publicRate:     httpx.NewLimiter(60, 30),
+		intakeRate:     httpx.NewLimiter(cfg.IntakeRatePerMin, cfg.IntakeRatePerMin),
+		intakeLinkRate: httpx.NewLimiter(cfg.IntakeLinkRatePerMin, cfg.IntakeLinkRatePerMin),
+	}
 }
 
 func (s *Service) Routes(r chi.Router) {
@@ -62,6 +69,12 @@ func (s *Service) Routes(r chi.Router) {
 	r.Post("/items/{id}/links", s.createLink)
 	r.Get("/items/{id}/links", s.listLinks)
 	r.Delete("/links/{lid}", s.revokeLink)
+
+	r.Post("/spaces/{sid}/intake-links", s.createIntakeLink)
+	r.Get("/spaces/{sid}/intake-links", s.listIntakeLinks)
+	r.Post("/intake-links/{lid}/revoke", s.revokeIntakeLink)
+	r.Post("/intake-links/{lid}/rotate-key", s.rotateIntakeLinkKey)
+	r.Post("/items/{id}/promote-intake", s.promoteIntakeItem)
 }
 
 // PublicRoutes serves share links; no session, strict per-IP rate limit.
@@ -69,6 +82,16 @@ func (s *Service) PublicRoutes(r chi.Router) {
 	r.Use(httpx.RateLimit(s.publicRate, s.trusted))
 	r.Get("/links/{token}", s.openLink)
 	r.Get("/links/{token}/chunks/{cid}", s.linkChunk)
+}
+
+// IntakeRoutes serves anonymous intake-link submission; no session, its own
+// stricter per-IP rate limit (this is a write surface, unlike PublicRoutes).
+func (s *Service) IntakeRoutes(r chi.Router) {
+	r.Use(httpx.RateLimit(s.intakeRate, s.trusted))
+	r.Get("/{token}", s.getIntakeConfig)
+	r.Post("/{token}/chunks/missing", s.intakeMissingChunks)
+	r.Put("/{token}/chunks/{cid}", s.putIntakeChunk)
+	r.Post("/{token}/submissions", s.submitIntake)
 }
 
 // ---- model ----
@@ -90,9 +113,13 @@ type Item struct {
 	UpdatedAt      int64       `json:"updatedAt"`
 	UpdatedBy      string      `json:"updatedBy"`
 	UpdatedDevice  string      `json:"updatedDevice,omitempty"`
+	WrapScheme     string      `json:"wrapScheme"`
+	IntakeStatus   string      `json:"intakeStatus,omitempty"`
+	IntakeLinkID   string      `json:"intakeLinkId,omitempty"`
+	AiIndexable    bool        `json:"aiIndexable"`
 }
 
-const itemCols = `id, space_id, parent_id, kind, enc_meta, wrapped_item_key, key_epoch, enc_payload, current_version, size_bytes, revision, deleted_at, created_at, updated_at, updated_by, COALESCE(updated_device,'')`
+const itemCols = `id, space_id, parent_id, kind, enc_meta, wrapped_item_key, key_epoch, enc_payload, current_version, size_bytes, revision, deleted_at, created_at, updated_at, updated_by, COALESCE(updated_device,''), wrap_scheme, COALESCE(intake_status,''), COALESCE(intake_link_id,''), ai_indexable`
 
 type scanner interface{ Scan(...any) error }
 
@@ -101,11 +128,14 @@ func scanItem(row scanner) (*Item, error) {
 	var parent sql.NullString
 	var deleted sql.NullInt64
 	var payload []byte
+	var ai int
 	err := row.Scan(&it.ID, &it.SpaceID, &parent, &it.Kind, (*[]byte)(&it.EncMeta), (*[]byte)(&it.WrappedItemKey), &it.KeyEpoch, &payload,
-		&it.CurrentVersion, &it.SizeBytes, &it.Revision, &deleted, &it.CreatedAt, &it.UpdatedAt, &it.UpdatedBy, &it.UpdatedDevice)
+		&it.CurrentVersion, &it.SizeBytes, &it.Revision, &deleted, &it.CreatedAt, &it.UpdatedAt, &it.UpdatedBy, &it.UpdatedDevice,
+		&it.WrapScheme, &it.IntakeStatus, &it.IntakeLinkID, &ai)
 	if err != nil {
 		return nil, err
 	}
+	it.AiIndexable = ai != 0
 	if parent.Valid {
 		it.ParentID = &parent.String
 	}
@@ -176,6 +206,13 @@ func (s *Service) listItems(w http.ResponseWriter, r *http.Request) {
 	if k := q.Get("kind"); k != "" {
 		where += ` AND kind = ?`
 		args = append(args, k)
+	}
+	switch q.Get("intake") {
+	case "pending": // the owner's intake inbox view
+		where += ` AND intake_status = 'pending'`
+	case "all":
+	default: // hide pending intake submissions from the normal file-browser tree
+		where += ` AND (intake_status IS NULL OR intake_status != 'pending')`
 	}
 	// #nosec G202 -- where is built only from constant fragments; all values are bound parameters
 	rows, err := s.db.QueryContext(r.Context(), `SELECT `+itemCols+` FROM items WHERE `+where+` ORDER BY created_at`, args...)

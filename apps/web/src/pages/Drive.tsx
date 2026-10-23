@@ -1,19 +1,42 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DecryptedItem, RawItem } from "@vnas/core";
 import { notify, type Session } from "../session";
 import { fmtBytes, fmtDate, useItems } from "../hooks";
+import { IntakeManager } from "./IntakeManager";
 
 export function Drive({ s }: { s: Session }) {
-  const shared = s.spaces.filter((x) => x.kind === "drive");
-  const [spaceId, setSpaceId] = useState(s.space("drive")?.id);
+  // "records" spaces have no schema/table editor yet (docs/ROADMAP.md), but
+  // they're browsable here too so intake submissions into them can be reviewed.
+  const shared = s.spaces.filter((x) => x.kind === "drive" || x.kind === "records");
+  const [spaceId, setSpaceId] = useState(s.space("drive")?.id ?? shared[0]?.id);
   const [path, setPath] = useState<{ id: string | null; name: string }[]>([{ id: null, name: "Root" }]);
   const [trash, setTrash] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [showIntake, setShowIntake] = useState(false);
   const parent = path[path.length - 1]!.id;
-  const filter = useCallback((r: RawItem) => (trash ? r.deletedAt !== null : r.deletedAt === null && r.parentId === parent), [parent, trash]);
+  const filter = useCallback(
+    (r: RawItem) => (trash ? r.deletedAt !== null : pending ? r.intakeStatus === "pending" && r.parentId === parent : r.deletedAt === null && r.parentId === parent && r.intakeStatus !== "pending"),
+    [parent, trash, pending],
+  );
   const items = useItems(s, spaceId, filter);
   const fileInput = useRef<HTMLInputElement>(null);
   const space = s.spaces.find((x) => x.id === spaceId);
   const canWrite = space?.role !== "viewer";
+
+  // Pending intake submissions can only be decrypted once this device has
+  // unwrapped the relevant intake link's private key.
+  useEffect(() => {
+    if (!spaceId) return;
+    void s.client.listIntakeLinks(spaceId).then(({ links }) => {
+      for (const link of links) { try { s.client.ingestIntakeLink(spaceId, link); } catch { /* ignore */ } }
+    }).catch(() => {});
+  }, [s, spaceId]);
+
+  async function promote(it: DecryptedItem) {
+    const aiOk = confirm("Let the AI assistant index this once accepted?");
+    try { await s.client.promoteSubmission(it.raw, { aiIndexable: aiOk }); notify("Submission accepted"); void s.engine.sync(); }
+    catch (e) { notify(`Could not promote: ${(e as Error).message}`); }
+  }
 
   async function upload(files: FileList | null) {
     if (!files || !spaceId) return;
@@ -61,6 +84,10 @@ export function Drive({ s }: { s: Session }) {
     try { await s.client.share(spaceId, email, role); notify(`Shared with ${email} as ${role}`); } catch (e) { notify((e as Error).message); }
   }
 
+  function view(it: DecryptedItem) {
+    alert(JSON.stringify((it.payload as { data?: unknown } | undefined)?.data ?? it.payload ?? {}, null, 2));
+  }
+
   return (
     <section>
       <header className="bar">
@@ -71,11 +98,13 @@ export function Drive({ s }: { s: Session }) {
           {path.map((p, i) => <button key={i} className="link" onClick={() => setPath(path.slice(0, i + 1))}>{p.name}</button>)}
         </nav>
         <div className="grow" />
-        <label className="check"><input type="checkbox" checked={trash} onChange={(e) => setTrash(e.target.checked)} /> Trash</label>
-        {canWrite && !trash && <>
+        <label className="check"><input type="checkbox" checked={trash} onChange={(e) => { setTrash(e.target.checked); if (e.target.checked) setPending(false); }} /> Trash</label>
+        {canWrite && <label className="check"><input type="checkbox" checked={pending} onChange={(e) => { setPending(e.target.checked); if (e.target.checked) setTrash(false); }} /> Pending submissions</label>}
+        {canWrite && !trash && !pending && <>
           <button onClick={newFolder}>New folder</button>
           <button onClick={() => fileInput.current?.click()}>Upload</button>
           {space?.role === "owner" && <button onClick={share}>Share</button>}
+          <button onClick={() => setShowIntake(true)}>Intake links</button>
         </>}
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => void upload(e.target.files)} />
       </header>
@@ -90,9 +119,9 @@ export function Drive({ s }: { s: Session }) {
             {items.map((it) => (
               <tr key={it.raw.id}>
                 <td>
-                  {it.raw.kind === "folder" && !trash
+                  {it.raw.kind === "folder" && !trash && !pending
                     ? <button className="link" onClick={() => setPath([...path, { id: it.raw.id, name: it.meta.name }])}>📁 {it.meta.name}</button>
-                    : <span>{it.raw.kind === "folder" ? "📁" : "📄"} {it.meta.name}{it.raw.revision === -1 ? " ⏳" : ""}</span>}
+                    : <span>{it.raw.kind === "folder" ? "📁" : it.raw.kind === "record" ? "📝" : "📄"} {it.meta.name}{it.raw.revision === -1 ? " ⏳" : ""}</span>}
                 </td>
                 <td>{it.raw.kind === "file" ? fmtBytes(it.raw.sizeBytes) : ""}</td>
                 <td>{fmtDate(it.raw.updatedAt)}</td>
@@ -100,7 +129,12 @@ export function Drive({ s }: { s: Session }) {
                   {trash ? <>
                     <button onClick={async () => { await s.client.restore(it); void s.engine.sync(); }}>Restore</button>
                     <button className="danger" onClick={() => confirm("Delete forever?") && void s.engine.enqueue(s.client.prepareDelete(it.raw, true))}>Delete forever</button>
+                  </> : pending ? <>
+                    {it.raw.kind === "record" && <button onClick={() => view(it)}>View</button>}
+                    <button onClick={() => void promote(it)}>Accept</button>
+                    <button className="danger" onClick={() => confirm("Reject this submission?") && void s.engine.enqueue(s.client.prepareDelete(it.raw))}>Reject</button>
                   </> : <>
+                    {it.raw.kind === "record" && <button onClick={() => view(it)}>View</button>}
                     {it.raw.kind === "file" && it.raw.currentVersion > 0 && <button onClick={() => void download(it)}>Download</button>}
                     {canWrite && <button onClick={() => void rename(it)}>Rename</button>}
                     {canWrite && it.raw.kind === "file" && <button onClick={() => void link(it)}>Link</button>}
@@ -109,10 +143,13 @@ export function Drive({ s }: { s: Session }) {
                 </td>
               </tr>
             ))}
-            {!items.length && <tr><td colSpan={4} className="muted">{trash ? "Trash is empty." : "Empty. Drop files here to upload."}</td></tr>}
+            {!items.length && <tr><td colSpan={4} className="muted">{trash ? "Trash is empty." : pending ? "No pending submissions in this folder." : "Empty. Drop files here to upload."}</td></tr>}
           </tbody>
         </table>
       </div>
+      {showIntake && spaceId && space && (
+        <IntakeManager s={s} spaceId={spaceId} spaceKind={space.kind as "drive" | "records"} parentId={parent} onClose={() => setShowIntake(false)} />
+      )}
     </section>
   );
 }

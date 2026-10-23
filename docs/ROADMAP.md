@@ -14,6 +14,7 @@ Ordered by dependency and risk: security foundations first, then reach, then sca
 | ✅ | Items: files (chunked, versioned, deduped, resumable), folders, notes, vault entries, records, trash | spaces |
 | ✅ | Change feed + offline outbox sync + conflict policies | items |
 | ✅ | E2EE share links; key rotation on unshare | items |
+| ✅ | Intake links: anonymous, zero-knowledge external submission (forms + documents) into a `drive`/`records` space, with per-item AI exclusion until a human promotes the submission | items |
 | ✅ | Signed, hash-chained audit log; health, metrics, webhook alerts | — |
 | ✅ | Web client / PWA with offline unlock | core |
 | ✅ | Docker/Compose/Caddy, systemd, K8s, restic backups, CI security scanning, signed releases | server |

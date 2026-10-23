@@ -9,6 +9,7 @@ import { Settings } from "./pages/Settings";
 import { Admin } from "./pages/Admin";
 import { Directory } from "./pages/Directory";
 import { SharedLink } from "./pages/SharedLink";
+import { Intake } from "./pages/Intake";
 
 type Tab = "drive" | "notes" | "vault" | "directory" | "assistant" | "settings" | "admin";
 const TABS: { id: Tab; label: string; admin?: boolean }[] = [
@@ -39,6 +40,7 @@ export function App() {
   function lock() { session?.lock(); setSession(null); }
 
   if (location.pathname.startsWith("/s/")) return <SharedLink />;
+  if (location.pathname.startsWith("/intake/")) return <Intake />;
   if (!session) return <AuthScreen onReady={setSession} />;
 
   const st = session.status;

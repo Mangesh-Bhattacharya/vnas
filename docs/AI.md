@@ -47,6 +47,10 @@ Whatever runs the model must hold keys. vNAS solves this without weakening the m
 | Context size sent | 12 000 characters | `AI_MAX_CONTEXT_CHARS` |
 | Vault secrets | Never indexed, never sent | not configurable |
 | Prompt injection | Document text is wrapped in `<document>` tags with a system rule to treat it as untrusted data; the assistant has **no write or share tools**, so injected instructions cannot act | — |
+| Tag-boundary forgery | `packages/ai/src/firewall.ts`'s `sanitizeForPrompt` neutralizes any `<document>`/`</document>` sequence *inside* retrieved text before it's interpolated, so a document body cannot forge a fake tag boundary and make its content look like a second, separate `<document>` block | — |
+| Injection-phrase visibility | `detectInjectionSignals` flags (never silently drops) retrieved text matching common hijack phrasing ("ignore previous instructions", role-override, …); flagged documents are returned from `/v1/chat` as `flagged:[{docId,title,signals}]` so an owner can see injection attempts in their own data for the first time | heuristic, defense-in-depth only |
+| Per-item AI opt-out | Every item has `aiIndexable` (default `true`); turn it off for one note/file/record without unsharing the whole space | per item, via `PUT /items/{id}` |
+| Intake-link submissions | **Never** auto-indexed: the server forces `aiIndexable=false` on everything created through an [intake link](API.md#intake-links) — the single most attacker-controlled content source in vNAS. Indexing only happens if a human explicitly opts in while promoting the submission | not configurable; see docs/SECURITY.md T12 |
 
 ## 4. Choosing a model (all free)
 
