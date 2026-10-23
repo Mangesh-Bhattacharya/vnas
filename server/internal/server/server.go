@@ -44,6 +44,7 @@ func New(d Deps) http.Handler {
 		api.Use(httpx.BodyLimit(d.Cfg.MaxChunkBytes + 64<<10))
 		api.Route("/auth", d.Auth.Routes)
 		api.Route("/public", d.Content.PublicRoutes)
+		api.Route("/intake", d.Content.IntakeRoutes)
 		api.Group(func(g chi.Router) {
 			g.Use(httpx.RateLimit(general, d.Trusted))
 			g.Use(d.Auth.Middleware(true))
@@ -63,7 +64,7 @@ func New(d Deps) http.Handler {
 	return r
 }
 
-// spa serves the built web client, falling back to index.html for client routes (incl. /s/<token>).
+// spa serves the built web client, falling back to index.html for client routes (incl. /s/<token> and /intake/<token>).
 func spa(dir string) http.Handler {
 	fs := http.FileServer(http.Dir(dir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

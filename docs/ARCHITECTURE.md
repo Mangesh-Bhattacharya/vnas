@@ -53,17 +53,19 @@
 | **Version** | An immutable file revision: encrypted manifest plus ordered chunk list |
 | **Chunk** | Up to 4 MiB of file data, encrypted. Its ID is a keyed BLAKE2b hash of the plaintext |
 | **Change** | A row in the global, monotonic change feed that drives delta sync |
+| **Intake link** | A space's one-way, unauthenticated *write* door: an anonymous visitor seals a record and/or files to the link's own keypair instead of the space key. See docs/SECURITY.md T12 and docs/API.md's [Intake links](API.md#intake-links) |
 
 Sharing a folder means making it its own space (or a sub-space) and adding members. Groups are
 directory entries: sharing with a group seals the space key to each member individually.
 
-### Tables (SQLite, `server/internal/db/migrations/0001_init.sql`)
+### Tables (SQLite, `server/internal/db/migrations/0001_init.sql`, `0002_intake_links.sql`)
 
 ```
 users ─┬─< devices ─< sessions
        ├─< mfa_recovery_codes
        ├─< space_members >─ spaces ─┬─< items ─┬─< item_versions ─< version_chunks >─ chunks
-       └─< group_members >─ groups  │          └─< share_links
+       └─< group_members >─ groups  │          ├─< share_links
+                                    │          └─< intake_links >─ items (via items.intake_link_id)
                                     └─< chunks
 changes (seq, space_id, item_id, op)     audit_log (seq, …, prev_hash, hash, sig)
 invites

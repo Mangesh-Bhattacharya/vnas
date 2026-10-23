@@ -117,9 +117,10 @@ both return 404, so IDs cannot be probed. Vault entries are excluded from public
 | T6 | **Local attacker with partial access** (other OS user, forensic copy) | Cache is ciphertext; server data dir 0700/0600; systemd sandbox; distroless non-root, read-only container | Root on an unlocked device |
 | T7 | **Web attacks**: XSS, CSRF, clickjacking, SQLi, SSRF | Strict CSP (no inline script, no eval); React escaping; bearer tokens (no ambient cookies) + Origin check means no CSRF; `frame-ancestors 'none'` + XFO DENY; **only parameterized SQL**; the server never fetches user-supplied URLs (the only outbound call is the admin-configured alert webhook) | — |
 | T8 | **Supply chain** | Pinned versions + lockfiles; Dependabot; govulncheck, gosec, OSV-Scanner, Trivy, Semgrep, npm audit in CI (nightly too); minimal dependencies; SBOM + SLSA provenance; cosign-signed images and checksums; Tauri updater verifies minisign signatures; Expo OTA updates code-signed | A compromised maintainer key: use protected tags + 2-person review |
-| T9 | **AI-specific**: prompt injection, cross-user leakage, exfiltration to cloud | The agent is a separate least-privilege account; retrieval filtered by space; secrets never indexed; documents wrapped as untrusted data; no write tools; cloud use off by default, per-space allow-list, reversible redaction | A model hallucinating — answers cite sources |
+| T9 | **AI-specific**: prompt injection, cross-user leakage, exfiltration to cloud | The agent is a separate least-privilege account; retrieval filtered by space; secrets never indexed; documents wrapped as untrusted data with tag-boundary forgery neutralized (`packages/ai/src/firewall.ts`); known injection phrasing is flagged (not silently dropped) and surfaced to the owner; no write tools; per-item `aiIndexable` opt-out; cloud use off by default, per-space allow-list, reversible redaction | A model hallucinating — answers cite sources. The firewall's phrase/pattern detection is heuristic and can miss novel phrasings — the structural controls (no write tools, space filtering, forced non-indexing of intake content) are what actually bound the damage |
 | T10 | **Account takeover by brute force / credential stuffing** | Argon2id, rate limits, lockout, TOTP, alerts on failure bursts | — |
 | T11 | **Audit tampering** | Append-only triggers, hash chain, per-row Ed25519 signatures, `vnasd audit-verify` | Root can delete the whole tail; ship logs off-box (§6) |
+| T12 | **Anonymous intake submission**: malicious submission content, resource exhaustion, intake-link leakage | Zero-knowledge preserved (sealed per-item keys, never the space key); per-IP and per-link rate limits; per-submission size/file-count caps enforced before any item is written; `secret`/`folder`-as-top-level items unreachable from this path; `vault`/`notes` spaces cannot host intake links; submissions land `pending`/`ai_indexable=false` and are invisible in the normal item list until a human reviews and promotes or rejects (trashes) them; every anonymous action is still audit-logged and IP-attributed | A removed space member who once recovered an intake link's private key can still decrypt submissions made through that *specific* link until the owner also rotates it — `rotateSpaceKey` does this automatically for every active link, but it is not retroactive for submissions already received. A leaked link can be revoked instantly, but not un-leaked |
 
 ## 5. Transport and HTTP hardening (`server/internal/httpx`)
 
@@ -158,6 +159,10 @@ WORM S3 bucket); this is planned for phase 2.
 * The web client trusts the server to serve honest JavaScript. Use desktop/mobile apps for maximum assurance.
 * WebAuthn, OPAQUE, key transparency and off-box audit shipping are pending (see ROADMAP).
 * Full-text search runs on clients only.
+* Intake links (T12): rotating a space key reissues a fresh keypair for every active intake link, so a removed member
+  loses the ability to decrypt *future* submissions through it — but this is not retroactive for submissions received
+  before rotation, and the total-size cap on a submission is enforced at commit time rather than streamed per chunk
+  (bounded in the meantime by per-IP/per-link rate limits and the existing chunk GC, not by a hard per-byte gate).
 
 ## 9. Reporting vulnerabilities
 
