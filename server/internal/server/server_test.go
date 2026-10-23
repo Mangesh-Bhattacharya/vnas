@@ -230,3 +230,150 @@ func TestTOTP(t *testing.T) {
 	login = e.call("POST", "/api/v1/auth/login", "", map[string]any{"email": a.email, "authKey": b64(a.authKey), "device": dev}, 200)
 	e.call("POST", "/api/v1/auth/mfa/verify", login["mfaToken"].(string), map[string]any{"recoveryCode": recovery}, 401) // single use
 }
+
+func TestIntake(t *testing.T) {
+	e := newEnv(t)
+	alice := e.signup("intake-owner@example.org", "")
+
+	// ---- a "records" space link: anonymous submitter deposits one record ----
+	recordsSpace := id()
+	e.call("POST", "/api/v1/spaces", alice.token, map[string]any{"id": recordsSpace, "kind": "records", "encMeta": b64(rnd(40)), "wrappedSpaceKey": b64(rnd(72))}, 201)
+	recFolder := id()
+	e.call("POST", "/api/v1/spaces/"+recordsSpace+"/items", alice.token, map[string]any{"id": recFolder, "kind": "folder", "encMeta": b64(rnd(30)), "wrappedItemKey": b64(rnd(72)), "keyEpoch": 1}, 201)
+
+	link := e.call("POST", "/api/v1/spaces/"+recordsSpace+"/intake-links", alice.token, map[string]any{
+		"parentId": recFolder, "publicKey": b64(rnd(32)), "wrappedIntakeKey": b64(rnd(72)), "keyEpoch": 1,
+		"formSchema": map[string]any{"fields": []any{"name", "email", "message"}},
+		"expiresAt":  time.Now().Add(24 * time.Hour).Unix(), "maxSubmissions": 1, "maxSubmissionBytes": 1 << 20,
+	}, 201)
+	token := link["token"].(string)
+
+	cfg := e.call("GET", "/api/v1/intake/"+token, "", nil, 200)
+	if cfg["spaceKind"] != "records" {
+		t.Fatalf("expected records space kind, got %v", cfg["spaceKind"])
+	}
+
+	// A drive-shaped request sent to a records-kind link is rejected (tested
+	// before the first real submission, so it doesn't consume maxSubmissions).
+	e.call("POST", "/api/v1/intake/"+token+"/submissions", "", map[string]any{
+		"submissionId": id(),
+		"folder":       map[string]any{"id": id(), "encMeta": b64(rnd(30)), "wrappedItemKey": b64(rnd(72))},
+		"files":        []any{},
+	}, 400)
+
+	recID := id()
+	sub := e.call("POST", "/api/v1/intake/"+token+"/submissions", "", map[string]any{
+		"submissionId": recID,
+		"record":       map[string]any{"id": recID, "encMeta": b64(rnd(30)), "wrappedItemKey": b64(rnd(72)), "encPayload": b64(rnd(60))},
+	}, 201)
+	if sub["submissionId"] != recID {
+		t.Fatal("unexpected submission id")
+	}
+
+	// Hidden from the normal listing by default...
+	listed := e.call("GET", "/api/v1/spaces/"+recordsSpace+"/items?parent="+recFolder, alice.token, nil, 200)
+	for _, it := range listed["items"].([]any) {
+		if it.(map[string]any)["id"] == recID {
+			t.Fatal("pending intake item should be hidden from the default listing")
+		}
+	}
+	// ...but visible via the pending-inbox filter, and directly by id.
+	pending := e.call("GET", "/api/v1/spaces/"+recordsSpace+"/items?parent="+recFolder+"&intake=pending", alice.token, nil, 200)
+	found := false
+	for _, it := range pending["items"].([]any) {
+		if it.(map[string]any)["id"] == recID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("pending intake item missing from ?intake=pending")
+	}
+	got := e.call("GET", "/api/v1/items/"+recID, alice.token, nil, 200)
+	if got["wrapScheme"] != "intake" || got["intakeStatus"] != "pending" || got["aiIndexable"] != false {
+		t.Fatalf("unexpected intake item state: %v", got)
+	}
+
+	// A second submission is refused: maxSubmissions=1 was exhausted.
+	rec2 := id()
+	e.call("POST", "/api/v1/intake/"+token+"/submissions", "", map[string]any{
+		"submissionId": rec2,
+		"record":       map[string]any{"id": rec2, "encMeta": b64(rnd(30)), "wrappedItemKey": b64(rnd(72)), "encPayload": b64(rnd(60))},
+	}, 404)
+
+	// Promote: re-wrap under the space epoch, flip to a normal, AI-indexable item.
+	baseRev := int64(got["revision"].(float64))
+	promoted := e.call("POST", "/api/v1/items/"+recID+"/promote-intake", alice.token, map[string]any{
+		"baseRevision": baseRev, "wrappedItemKey": b64(rnd(72)), "keyEpoch": 1, "aiIndexable": true,
+	}, 200)
+	if promoted["wrapScheme"] != "space" || promoted["intakeStatus"] != "accepted" || promoted["aiIndexable"] != true {
+		t.Fatalf("promote did not flip item state: %v", promoted)
+	}
+	listed2 := e.call("GET", "/api/v1/spaces/"+recordsSpace+"/items?parent="+recFolder, alice.token, nil, 200)
+	found = false
+	for _, it := range listed2["items"].([]any) {
+		if it.(map[string]any)["id"] == recID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("promoted item should appear in the default listing")
+	}
+
+	// ---- a "drive" space link: anonymous submitter deposits a folder of files ----
+	driveFolder := id()
+	e.call("POST", "/api/v1/spaces/"+alice.drive+"/items", alice.token, map[string]any{"id": driveFolder, "kind": "folder", "encMeta": b64(rnd(30)), "wrappedItemKey": b64(rnd(72)), "keyEpoch": 1}, 201)
+	dlink := e.call("POST", "/api/v1/spaces/"+alice.drive+"/intake-links", alice.token, map[string]any{
+		"parentId": driveFolder, "publicKey": b64(rnd(32)), "wrappedIntakeKey": b64(rnd(72)), "keyEpoch": 1,
+		"formSchema": map[string]any{"fields": []any{"name", "email"}},
+		"expiresAt":  time.Now().Add(24 * time.Hour).Unix(), "maxSubmissions": 0, "maxSubmissionBytes": 1 << 20,
+	}, 201)
+	dtoken := dlink["token"].(string)
+
+	chunk := rnd(500)
+	cid := hex.EncodeToString(rnd(32))
+	miss := e.call("POST", "/api/v1/intake/"+dtoken+"/chunks/missing", "", map[string]any{"ids": []string{cid}}, 200)
+	if len(miss["missing"].([]any)) != 1 {
+		t.Fatal("expected chunk missing")
+	}
+	e.call("PUT", "/api/v1/intake/"+dtoken+"/chunks/"+cid, "", chunk, 201)
+	e.call("PUT", "/api/v1/intake/"+dtoken+"/chunks/"+cid, "", chunk, 204) // idempotent
+
+	subFolder, subFile := id(), id()
+	dsub := e.call("POST", "/api/v1/intake/"+dtoken+"/submissions", "", map[string]any{
+		"submissionId": subFolder,
+		"folder":       map[string]any{"id": subFolder, "encMeta": b64(rnd(30)), "wrappedItemKey": b64(rnd(72))},
+		"files": []any{
+			map[string]any{"id": subFile, "encMeta": b64(rnd(30)), "wrappedItemKey": b64(rnd(72)), "encManifest": b64(rnd(50)), "sizeBytes": 500, "chunks": []string{cid}},
+		},
+	}, 201)
+	if dsub["submissionId"] != subFolder {
+		t.Fatal("unexpected drive submission id")
+	}
+	gotFile := e.call("GET", "/api/v1/items/"+subFile, alice.token, nil, 200)
+	if gotFile["currentVersion"].(float64) != 1 || gotFile["wrapScheme"] != "intake" {
+		t.Fatalf("unexpected submitted file state: %v", gotFile)
+	}
+
+	// Oversized submission (claimed size over the link's cap) is rejected before any item is written.
+	hugeFolder, hugeFile := id(), id()
+	e.call("POST", "/api/v1/intake/"+dtoken+"/submissions", "", map[string]any{
+		"submissionId": hugeFolder,
+		"folder":       map[string]any{"id": hugeFolder, "encMeta": b64(rnd(30)), "wrappedItemKey": b64(rnd(72))},
+		"files": []any{
+			map[string]any{"id": hugeFile, "encMeta": b64(rnd(30)), "wrappedItemKey": b64(rnd(72)), "encManifest": b64(rnd(50)), "sizeBytes": 1 << 21, "chunks": []string{cid}},
+		},
+	}, 413)
+	e.call("GET", "/api/v1/items/"+hugeFile, alice.token, nil, 404) // nothing was written
+
+	// Revoked link collapses to the same 404 as an unknown or expired one.
+	e.call("POST", "/api/v1/intake-links/"+dlink["id"].(string)+"/revoke", alice.token, nil, 204)
+	e.call("GET", "/api/v1/intake/"+dtoken, "", nil, 404)
+
+	// vault spaces cannot host intake links (files/records aren't valid there anyway).
+	vault := id()
+	e.call("POST", "/api/v1/spaces", alice.token, map[string]any{"id": vault, "kind": "vault", "encMeta": b64(rnd(40)), "wrappedSpaceKey": b64(rnd(72))}, 201)
+	e.call("POST", "/api/v1/spaces/"+vault+"/intake-links", alice.token, map[string]any{
+		"parentId": id(), "publicKey": b64(rnd(32)), "wrappedIntakeKey": b64(rnd(72)), "keyEpoch": 1,
+		"formSchema": map[string]any{}, "expiresAt": time.Now().Add(time.Hour).Unix(), "maxSubmissionBytes": 1 << 20,
+	}, 400)
+}

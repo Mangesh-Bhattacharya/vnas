@@ -26,6 +26,40 @@ export interface RawItem {
   updatedAt: number;
   updatedBy: string;
   updatedDevice?: string;
+  wrapScheme: "space" | "intake";
+  intakeStatus?: "pending" | "accepted" | "rejected";
+  intakeLinkId?: string;
+  aiIndexable: boolean;
+}
+
+/** An intake link as the owner's client sees it (includes the wrapped intake
+ * private key, so only authenticated space members ever get this shape). */
+export interface RawIntakeLink {
+  id: string;
+  parentId: string;
+  createdBy: string;
+  publicKey: string;
+  wrappedIntakeKey: string;
+  keyEpoch: number;
+  formSchema: unknown;
+  maxSubmissions: number;
+  submissionsCount: number;
+  maxSubmissionBytes: number;
+  bytesReceived: number;
+  expiresAt: number;
+  revoked: boolean;
+  createdAt: number;
+}
+
+/** The public config an anonymous submitter's client fetches before encrypting. */
+export interface IntakeConfig {
+  spaceKind: "drive" | "records";
+  publicKey: string;
+  formSchema: unknown;
+  maxSubmissionBytes: number;
+  maxFiles: number;
+  maxChunkBytes: number;
+  expiresAt: number;
 }
 
 export interface RawSpace {
@@ -133,4 +167,20 @@ export class Api {
   createLink = (id: string, b: { encBundle: string; expiresAt: number; maxDownloads?: number }) => this.request<{ id: string; token: string; url: string }>("POST", `/items/${id}/links`, b);
   openLink = (token: string) => this.request<any>("GET", `/public/links/${token}`);
   linkChunk = (token: string, cid: string) => this.request<Uint8Array>("GET", `/public/links/${token}/chunks/${cid}`, undefined, { raw: true });
+
+  // intake links — management (authenticated space member)
+  createIntakeLink = (sid: string, b: {
+    parentId: string; publicKey: string; wrappedIntakeKey: string; keyEpoch: number; formSchema: unknown;
+    expiresAt: number; maxSubmissions?: number; maxSubmissionBytes: number;
+  }) => this.request<{ id: string; token: string; url: string }>("POST", `/spaces/${sid}/intake-links`, b);
+  listIntakeLinks = (sid: string) => this.request<{ links: RawIntakeLink[] }>("GET", `/spaces/${sid}/intake-links`);
+  revokeIntakeLink = (lid: string) => this.request("POST", `/intake-links/${lid}/revoke`);
+  rotateIntakeLinkKey = (lid: string, b: { publicKey: string; wrappedIntakeKey: string; keyEpoch: number }) => this.request("POST", `/intake-links/${lid}/rotate-key`, b);
+  promoteIntakeItem = (id: string, b: { baseRevision: number; wrappedItemKey: string; keyEpoch: number; aiIndexable: boolean }) => this.request<RawItem>("POST", `/items/${id}/promote-intake`, b);
+
+  // intake links — anonymous submission (no token ever set on these calls)
+  getIntakeConfig = (token: string) => this.request<IntakeConfig>("GET", `/intake/${token}`);
+  intakeMissingChunks = (token: string, ids: string[]) => this.request<{ missing: string[] }>("POST", `/intake/${token}/chunks/missing`, { ids });
+  putIntakeChunk = (token: string, cid: string, data: Uint8Array) => this.request("PUT", `/intake/${token}/chunks/${cid}`, data);
+  submitIntake = (token: string, b: unknown) => this.request<{ submissionId: string }>("POST", `/intake/${token}/submissions`, b);
 }

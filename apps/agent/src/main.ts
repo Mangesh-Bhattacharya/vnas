@@ -81,6 +81,7 @@ async function main() {
       for (const raw of items) {
         if (raw.deletedAt || raw.kind === "folder") { assistant.remove(raw.id); continue; }
         if (raw.kind === "secret") continue; // never indexed, even if a vault was shared
+        if (!raw.aiIndexable) { assistant.remove(raw.id); continue; } // excluded by the user, or a pending/unreviewed intake submission
         if (assistant.has(raw.id, raw.updatedAt)) continue;
         try {
           const text = await extractText(client, raw);
@@ -130,7 +131,7 @@ async function main() {
         return send(res, 200, { summary: await assistant.summarize(String(b.itemId), allowed) });
       }
       if (req.method === "GET" && url.pathname === "/v1/suggestions") {
-        const items = [...store.items.values()].filter((i) => !i.deletedAt && i.kind !== "secret" && allowed.has(i.spaceId))
+        const items = [...store.items.values()].filter((i) => !i.deletedAt && i.kind !== "secret" && i.aiIndexable && allowed.has(i.spaceId))
           .map((i) => { const d = client.decrypt(i); return { id: i.id, title: d.meta.name, kind: i.kind, tags: d.meta.tags }; });
         return send(res, 200, { suggestions: await assistant.suggestOrganization(items) });
       }

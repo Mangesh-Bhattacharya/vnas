@@ -40,6 +40,12 @@ type Config struct {
 	VersionsToKeep int           // per file, older versions are pruned
 	WebDir         string        // optional: serve the built web client from here
 	AuthRatePerMin int           // per-IP and per-account limit on login/signup/MFA attempts
+
+	IntakeRatePerMin                int           // per-IP limit on the anonymous intake-link write surface
+	IntakeLinkRatePerMin            int           // per-link limit, so one leaked link can't be hammered via IP rotation
+	IntakeMaxTTL                    time.Duration // ceiling an intake link's expiresAt is clamped to
+	IntakeMaxSubmissionBytesCeiling int64         // ceiling a link's maxSubmissionBytes is clamped to
+	IntakeMaxFilesPerSubmission     int           // fixed per-submission file-count cap (not link-configurable)
 }
 
 func Load() (*Config, error) {
@@ -63,6 +69,12 @@ func Load() (*Config, error) {
 		VersionsToKeep: int(envInt("VNAS_VERSIONS_TO_KEEP", 50)),
 		WebDir:         os.Getenv("VNAS_WEB_DIR"),
 		AuthRatePerMin: int(envInt("VNAS_AUTH_RATE_PER_MIN", 10)),
+
+		IntakeRatePerMin:                int(envInt("VNAS_INTAKE_RATE_PER_MIN", 20)),
+		IntakeLinkRatePerMin:            int(envInt("VNAS_INTAKE_LINK_RATE_PER_MIN", 10)),
+		IntakeMaxTTL:                    envDur("VNAS_INTAKE_MAX_TTL", 30*24*time.Hour),
+		IntakeMaxSubmissionBytesCeiling: envInt("VNAS_INTAKE_MAX_SUBMISSION_BYTES", 50<<20),
+		IntakeMaxFilesPerSubmission:     int(envInt("VNAS_INTAKE_MAX_FILES", 20)),
 	}
 	switch c.SignupMode {
 	case SignupClosed, SignupInvite, SignupOpen:

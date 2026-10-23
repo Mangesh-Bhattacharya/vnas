@@ -56,6 +56,7 @@ export class SyncEngine {
         id: op.itemId, spaceId: op.spaceId, parentId: op.body.parentId ?? null, kind: op.body.kind,
         encMeta: op.body.encMeta, wrappedItemKey: op.body.wrappedItemKey, keyEpoch: op.body.keyEpoch, encPayload: op.body.encPayload,
         currentVersion: 0, sizeBytes: 0, revision: -1, deletedAt: null, createdAt: now, updatedAt: now, updatedBy: this.vnas.userId,
+        wrapScheme: "space", aiIndexable: true,
       });
       return;
     }

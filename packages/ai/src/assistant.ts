@@ -11,6 +11,7 @@
  *     instructions inside it (prompt-injection defense). The assistant has no write tools.
  */
 import type { ChatMessage, ChatProvider, Embedder } from "./providers.js";
+import { detectInjectionSignals, sanitizeForPrompt } from "./firewall.js";
 import { Redactor } from "./redact.js";
 
 export interface Doc {
@@ -37,7 +38,15 @@ export const defaultPolicy: Policy = { cloudAllowed: false, cloudSpaces: [], red
 
 interface Chunk { docId: string; spaceId: string; idx: number; text: string; vec?: number[]; terms: Map<string, number> }
 
-export interface Answer { answer: string; citations: { docId: string; title: string; path?: string }[]; provider: string; redactions: number; usedCloud: boolean }
+export interface Answer {
+  answer: string;
+  citations: { docId: string; title: string; path?: string }[];
+  provider: string;
+  redactions: number;
+  usedCloud: boolean;
+  /** Retrieved documents whose text matched a known prompt-injection phrasing — surfaced, not acted on. */
+  flagged: { docId: string; title: string; signals: string[] }[];
+}
 
 export class Assistant {
   private docs = new Map<string, Doc>();
@@ -98,9 +107,13 @@ export class Assistant {
     let budget = this.policy.maxContextChars;
     const ctx: string[] = [];
     const cites = new Map<string, Answer["citations"][number]>();
+    const flagged = new Map<string, Answer["flagged"][number]>();
     for (const h of usable) {
       const d = this.docs.get(h.chunk.docId)!;
-      const block = `<document id="${d.id}" title=${JSON.stringify(prep(d.title))}${d.path ? ` path=${JSON.stringify(prep(d.path))}` : ""}>\n${prep(h.chunk.text)}\n</document>`;
+      // Checked on the raw chunk, before redaction/sanitization masks the phrasing we're looking for.
+      const signals = detectInjectionSignals(h.chunk.text);
+      if (signals.length) flagged.set(d.id, { docId: d.id, title: d.title, signals: [...new Set([...(flagged.get(d.id)?.signals ?? []), ...signals])] });
+      const block = `<document id="${d.id}" title=${JSON.stringify(sanitizeForPrompt(prep(d.title)))}${d.path ? ` path=${JSON.stringify(sanitizeForPrompt(prep(d.path)))}` : ""}>\n${sanitizeForPrompt(prep(h.chunk.text))}\n</document>`;
       if (block.length > budget) break;
       budget -= block.length;
       ctx.push(block);
@@ -112,7 +125,10 @@ export class Assistant {
       { role: "user", content: `${ctx.length ? `Relevant excerpts from my storage:\n${ctx.join("\n")}\n\n` : "No matching documents were found.\n\n"}Question: ${prep(question)}` },
     ];
     const raw = await this.llm.chat(messages);
-    return { answer: red.restore(raw), citations: [...cites.values()], provider: this.llm.name, redactions: red.redactions, usedCloud: this.llm.locality === "cloud" };
+    return {
+      answer: red.restore(raw), citations: [...cites.values()], provider: this.llm.name, redactions: red.redactions,
+      usedCloud: this.llm.locality === "cloud", flagged: [...flagged.values()],
+    };
   }
 
   async summarize(docId: string, allowedSpaces: Set<string>): Promise<string> {
@@ -123,7 +139,7 @@ export class Assistant {
     const text = this.llm.locality === "cloud" && this.policy.redact ? red.redact(d.text) : d.text;
     const out = await this.llm.chat([
       { role: "system", content: SYSTEM },
-      { role: "user", content: `Summarize this document in 5 bullet points, then one line of suggested tags.\n<document title=${JSON.stringify(d.title)}>\n${text.slice(0, this.policy.maxContextChars)}\n</document>` },
+      { role: "user", content: `Summarize this document in 5 bullet points, then one line of suggested tags.\n<document title=${JSON.stringify(sanitizeForPrompt(d.title))}>\n${sanitizeForPrompt(text.slice(0, this.policy.maxContextChars))}\n</document>` },
     ]);
     return red.restore(out);
   }
