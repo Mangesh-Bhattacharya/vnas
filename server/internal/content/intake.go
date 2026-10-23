@@ -130,7 +130,7 @@ func (s *Service) listIntakeLinks(w http.ResponseWriter, r *http.Request) {
 		out = append(out, map[string]any{
 			"id": id, "parentId": parentID, "createdBy": createdBy,
 			"publicKey": httpx.Bytes(pubKey), "wrappedIntakeKey": httpx.Bytes(wrappedKey), "keyEpoch": keyEpoch,
-			"formSchema": json.RawMessage(formSchema),
+			"formSchema":     json.RawMessage(formSchema),
 			"maxSubmissions": maxSub, "submissionsCount": subCount, "maxSubmissionBytes": maxBytes, "bytesReceived": bytesRecv,
 			"expiresAt": exp, "revoked": revoked.Valid, "createdAt": created,
 		})
@@ -266,12 +266,12 @@ func (s *Service) promoteIntakeItem(w http.ResponseWriter, r *http.Request) {
 
 type intakeLinkRow struct {
 	id, spaceID, spaceKind, parentID, createdBy string
-	publicKey, wrappedIntakeKey                  []byte
-	keyEpoch                                     int64
-	formSchema                                   string
-	maxSubmissions, submissionsCount             int64
-	maxSubmissionBytes, bytesReceived            int64
-	expiresAt                                    int64
+	publicKey, wrappedIntakeKey                 []byte
+	keyEpoch                                    int64
+	formSchema                                  string
+	maxSubmissions, submissionsCount            int64
+	maxSubmissionBytes, bytesReceived           int64
+	expiresAt                                   int64
 }
 
 // resolveIntakeLink mirrors resolveLink's pattern: a single query collapses

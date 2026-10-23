@@ -244,7 +244,7 @@ func TestIntake(t *testing.T) {
 	link := e.call("POST", "/api/v1/spaces/"+recordsSpace+"/intake-links", alice.token, map[string]any{
 		"parentId": recFolder, "publicKey": b64(rnd(32)), "wrappedIntakeKey": b64(rnd(72)), "keyEpoch": 1,
 		"formSchema": map[string]any{"fields": []any{"name", "email", "message"}},
-		"expiresAt": time.Now().Add(24 * time.Hour).Unix(), "maxSubmissions": 1, "maxSubmissionBytes": 1 << 20,
+		"expiresAt":  time.Now().Add(24 * time.Hour).Unix(), "maxSubmissions": 1, "maxSubmissionBytes": 1 << 20,
 	}, 201)
 	token := link["token"].(string)
 
@@ -325,7 +325,7 @@ func TestIntake(t *testing.T) {
 	dlink := e.call("POST", "/api/v1/spaces/"+alice.drive+"/intake-links", alice.token, map[string]any{
 		"parentId": driveFolder, "publicKey": b64(rnd(32)), "wrappedIntakeKey": b64(rnd(72)), "keyEpoch": 1,
 		"formSchema": map[string]any{"fields": []any{"name", "email"}},
-		"expiresAt": time.Now().Add(24 * time.Hour).Unix(), "maxSubmissions": 0, "maxSubmissionBytes": 1 << 20,
+		"expiresAt":  time.Now().Add(24 * time.Hour).Unix(), "maxSubmissions": 0, "maxSubmissionBytes": 1 << 20,
 	}, 201)
 	dtoken := dlink["token"].(string)
 
