@@ -35,6 +35,20 @@ Whatever runs the model must hold keys. vNAS solves this without weakening the m
 | Organization help | `/v1/suggestions`: tags, folders and renames from **metadata only** |
 | Security hygiene coaching | Weak/reused/old passwords are detected **on your device** (`core/hygiene.ts`). Only the findings (no secrets) go to `/v1/coach` for plain-language advice |
 | Sharing-risk alerts | `/v1/insights`: over-broad shares. The admin audit log covers link creation and opens |
+| Company/staff/client Q&A | Share the [organization directory](API.md#items-files-folders-notes-vault-entries-records) space with the assistant like any other space, and ask things like "who's our IT contact?" or "what's Acme's company size?" — directory entries are indexed as readable prose (`apps/agent/src/main.ts`'s `formatDirectoryEntry`), not raw JSON, for better answers |
+
+### Asking about your directory
+
+The assistant has no special-cased "database mode" — a directory entry is just a `record` item like
+any other, so the privacy rules above apply exactly as they do everywhere else: nothing is visible
+until you share that space (viewer role) with the assistant's account, retrieval is still filtered to
+spaces you shared, and vault entries are still never indexed. Once shared, ask it things like:
+
+- *"Who's the on-site technician for the Acme account?"*
+- *"List our IT team's phone numbers."*
+- *"What's the company size on file for [client]?"*
+
+Answers cite the specific directory entry they came from, the same as any other document.
 
 ## 3. Privacy controls
 
