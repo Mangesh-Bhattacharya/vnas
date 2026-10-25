@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # vNAS server image: static Go binary + built web client on distroless (no shell, no package manager).
 
-FROM node:22.23.3-alpine3.23 AS web
+FROM node:26.11.1-alpine3.23 AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/core/package.json packages/core/
