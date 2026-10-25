@@ -10,7 +10,7 @@ import type { ItemMeta, RecordPayload } from "./vnas.js";
 
 export const DIRECTORY_SCHEMA = "vnas.directory.v1";
 
-export type DirectoryRole = "admin" | "board" | "it" | "technician_onsite" | "technician_offsite" | "client";
+export type DirectoryRole = "admin" | "board" | "it" | "technician_onsite" | "technician_offsite" | "employee" | "client";
 
 export const DIRECTORY_ROLES: { id: DirectoryRole; label: string }[] = [
   { id: "admin", label: "Admin" },
@@ -18,6 +18,7 @@ export const DIRECTORY_ROLES: { id: DirectoryRole; label: string }[] = [
   { id: "it", label: "IT Team" },
   { id: "technician_onsite", label: "Technician (on-site)" },
   { id: "technician_offsite", label: "Technician (off-site)" },
+  { id: "employee", label: "Employee" }, // staff who don't fit the more specific roles above
   { id: "client", label: "Client" },
 ];
 

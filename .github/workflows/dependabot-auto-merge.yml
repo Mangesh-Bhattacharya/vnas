@@ -1,0 +1,34 @@
+# Automated security patches: once a Dependabot PR's own patch/minor update
+# passes the full ci.yml suite (build, tests, govulncheck, gosec, OSV, Trivy,
+# Semgrep — see docs/SECURITY.md §8), this approves it and enables GitHub's
+# native auto-merge, so it lands with no human in the loop. A dependency that
+# bumps a MAJOR version is deliberately excluded — those can carry breaking
+# API changes a CI pass alone can't catch — and is left for manual review
+# like any other PR. dependabot.yml's 14-day cooldown already keeps a
+# brand-new release from being proposed before it's had time to be caught by
+# the ecosystem if it's bad, so this is a second, independent safety margin
+# on top of that one, not a replacement for it.
+name: dependabot-auto-merge
+on: pull_request
+
+permissions:
+  pull-requests: write
+  contents: write
+
+jobs:
+  auto-merge:
+    runs-on: ubuntu-latest
+    if: github.actor == 'dependabot[bot]'
+    steps:
+      - id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: "${{ secrets.GITHUB_TOKEN }}"
+      - name: Approve and enable auto-merge (patch/minor only)
+        if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          gh pr review --approve "$PR_URL"
+          gh pr merge --auto --squash "$PR_URL"

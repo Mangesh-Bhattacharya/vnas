@@ -13,7 +13,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { Api, MemoryStore, SyncEngine, Vnas, ready, type RawItem } from "@vnas/core";
+import { Api, MemoryStore, SyncEngine, Vnas, directoryData, fullName, isDirectoryEntry, ready, roleLabel, type RawItem, type RecordPayload } from "@vnas/core";
 import { Assistant, OllamaProvider, OpenAICompatibleProvider, type ChatProvider, type Embedder, type Policy } from "@vnas/ai";
 
 const env = (k: string, d?: string) => process.env[k] ?? d;
@@ -178,7 +178,11 @@ function send(res: ServerResponse, status: number, v: unknown) {
 async function extractText(client: Vnas, raw: RawItem): Promise<string | null> {
   const d = client.decrypt<any>(raw);
   if (raw.kind === "note") return String(d.payload?.body ?? "");
-  if (raw.kind === "record") return JSON.stringify(d.payload?.data ?? {}, null, 1);
+  if (raw.kind === "record") {
+    const payload = d.payload as RecordPayload | undefined;
+    if (payload && isDirectoryEntry(payload)) return formatDirectoryEntry(payload);
+    return JSON.stringify(payload?.data ?? {}, null, 1);
+  }
   if (raw.kind === "file") {
     if (raw.currentVersion === 0 || raw.sizeBytes > MAX_FILE_BYTES) return `${d.meta.name} (${d.meta.mime ?? "file"}, ${raw.sizeBytes} bytes)`;
     if (!TEXT_MIME.test(d.meta.mime ?? "") && !/\.(md|txt|csv|json|ya?ml|log|ini|toml)$/i.test(d.meta.name)) {
@@ -187,6 +191,25 @@ async function extractText(client: Vnas, raw: RawItem): Promise<string | null> {
     return new TextDecoder().decode(await client.downloadFile(raw));
   }
   return null;
+}
+
+// Organization directory entries (packages/core/src/directory.ts) read as prose
+// instead of a raw JSON dump — both so the assistant's answers read naturally
+// ("Jane Doe is the IT contact, reachable at ...") and so lexical search scores
+// a question like "who is our IT contact" against real matching words.
+function formatDirectoryEntry(payload: RecordPayload): string {
+  const entry = directoryData(payload);
+  if (!entry) return JSON.stringify(payload.data ?? {}, null, 1); // defensive fallback; isDirectoryEntry already checked this
+  const lines = [`${fullName(entry)} — ${roleLabel(entry.role)}`];
+  if (entry.email) lines.push(`Email: ${entry.email}`);
+  if (entry.phones.length) lines.push(`Phone: ${entry.phones.map((p) => `${p.number} (${p.label})`).join(", ")}`);
+  if (entry.address) {
+    const parts = [entry.address.line1, entry.address.line2, entry.address.city, entry.address.region, entry.address.postalCode, entry.address.country].filter(Boolean);
+    lines.push(`Address (${entry.address.type}): ${parts.join(", ")}`);
+  }
+  if (entry.role === "client" && entry.companySize) lines.push(`Company size: ${entry.companySize}`);
+  if (entry.notes) lines.push(`Notes: ${entry.notes}`);
+  return lines.join("\n");
 }
 
 function pathOf(client: Vnas, raw: RawItem, byId: Map<string, RawItem>, spaces: Map<string, string>): string {
