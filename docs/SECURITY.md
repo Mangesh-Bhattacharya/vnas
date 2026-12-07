@@ -119,7 +119,7 @@ both return 404, so IDs cannot be probed. Vault entries are excluded from public
 | T8 | **Supply chain** | Pinned versions + lockfiles; Dependabot; govulncheck, gosec, OSV-Scanner, Trivy, Semgrep, npm audit in CI (nightly too); minimal dependencies; SBOM + SLSA provenance; cosign-signed images and checksums; Tauri updater verifies minisign signatures; Expo OTA updates code-signed | A compromised maintainer key: use protected tags + 2-person review |
 | T9 | **AI-specific**: prompt injection, cross-user leakage, exfiltration to cloud | The agent is a separate least-privilege account; retrieval filtered by space; secrets never indexed; documents wrapped as untrusted data with tag-boundary forgery neutralized (`packages/ai/src/firewall.ts`); known injection phrasing is flagged (not silently dropped) and surfaced to the owner; no write tools; per-item `aiIndexable` opt-out; cloud use off by default, per-space allow-list, reversible redaction | A model hallucinating — answers cite sources. The firewall's phrase/pattern detection is heuristic and can miss novel phrasings — the structural controls (no write tools, space filtering, forced non-indexing of intake content) are what actually bound the damage |
 | T10 | **Account takeover by brute force / credential stuffing** | Argon2id, rate limits, lockout, TOTP, alerts on failure bursts | — |
-| T11 | **Audit tampering** | Append-only triggers, hash chain, per-row Ed25519 signatures, `vnasd audit-verify` | Root can delete the whole tail; ship logs off-box (§6) |
+| T11 | **Audit tampering** | Append-only triggers (restored at startup if dropped), hash chain, per-row Ed25519 signatures, seq-gap and tail-truncation checks in `vnasd audit-verify` | Root holds the audit key and can rewrite the whole log; record the printed head hash off-box and ship logs off-box (§6) |
 | T12 | **Anonymous intake submission**: malicious submission content, resource exhaustion, intake-link leakage | Zero-knowledge preserved (sealed per-item keys, never the space key); per-IP and per-link rate limits; per-submission size/file-count caps enforced before any item is written; `secret`/`folder`-as-top-level items unreachable from this path; `vault`/`notes` spaces cannot host intake links; submissions land `pending`/`ai_indexable=false` and are invisible in the normal item list until a human reviews and promotes or rejects (trashes) them; every anonymous action is still audit-logged and IP-attributed | A removed space member who once recovered an intake link's private key can still decrypt submissions made through that *specific* link until the owner also rotates it — `rotateSpaceKey` does this automatically for every active link, but it is not retroactive for submissions already received. A leaked link can be revoked instantly, but not un-leaked |
 
 ## 5. Transport and HTTP hardening (`server/internal/httpx`)
@@ -137,8 +137,12 @@ bulk sync of a vault is not logged per entry), file versions, shares,
 key rotations, link create/open/revoke, and all admin actions. Rows carry actor, device, IP and
 target **IDs, never names or content** (names are encrypted anyway).
 
-Tamper resistance: SQLite triggers reject UPDATE/DELETE; each row stores `SHA-256(prev_hash ‖ row)`
-and an Ed25519 signature. `vnasd audit-verify` checks the whole chain. For defense against a fully
+Tamper resistance: SQLite triggers reject UPDATE/DELETE (vnasd re-creates them at startup and logs a
+`SECURITY` error if they were dropped); each row stores `SHA-256(prev_hash ‖ row)`
+and an Ed25519 signature. `vnasd audit-verify` checks the whole chain, rejects gaps in `seq`, and compares
+the last row against `sqlite_sequence` so rows deleted from the end are reported as a truncated tail. It
+prints the head `seq`/hash: write that down somewhere off the box (ticket, password manager) so a later run
+can prove the log was not rolled back by someone who also holds the audit key. For defense against a fully
 compromised host, also forward rows to a separate append-only sink (for example a remote syslog or a
 WORM S3 bucket); this is planned for phase 2.
 
@@ -169,3 +173,13 @@ WORM S3 bucket); this is planned for phase 2.
 Report privately through GitHub: [open a private security advisory](https://github.com/Mangesh-Bhattacharya/vnas-site/security/advisories/new).
 Only the maintainers can see it. Please don't open a public issue for security problems.
 We aim to acknowledge reports within 72 h and ship fixes for critical issues within 14 days.
+
+## Database file hardening
+
+* `vnasd` creates the SQLite database `0600` before SQLite opens it (SQLite alone would use the process umask,
+  usually `0644`), and tightens an existing file, `-wal` and `-shm` that are group/world readable. `backup-db`
+  snapshots are created `0600` with `O_EXCL`, so a snapshot is never world-readable and never overwrites a file.
+* Every connection runs with `foreign_keys=ON`, `secure_delete=ON`, `trusted_schema=OFF` (a tampered or foreign
+  database file cannot run side-effecting functions from its own triggers or views) and `cell_size_check=ON`.
+* `PRAGMA quick_check` runs at startup; a corrupt database stops the server instead of syncing bad metadata to clients.
+* The container image ships `/data` owned by `nonroot` with mode `0700`, so a fresh named volume is writable and private.

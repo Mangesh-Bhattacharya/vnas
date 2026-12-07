@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -199,10 +200,19 @@ func backupDB(out string) error {
 		return err
 	}
 	defer d.Close()
-	if _, err := os.Stat(out); err == nil { // #nosec G703 -- out is the operator's own CLI argument
-		return fmt.Errorf("%s exists", out)
+	// The snapshot carries the same secrets as the live database. Create it
+	// 0600 with O_EXCL (no clobbering, no stat-then-create race); VACUUM INTO
+	// accepts an existing empty file and keeps its mode.
+	if strings.ContainsAny(out, "?#") {
+		return fmt.Errorf("invalid output path %q", out)
 	}
+	f, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, db.FileMode) // #nosec G304 G703 -- out is the operator's own CLI argument
+	if err != nil {
+		return err
+	}
+	f.Close()
 	if _, err := d.Exec(`VACUUM INTO ?`, out); err != nil {
+		os.Remove(out) // #nosec G703 -- same operator CLI argument; removes the empty file we just created
 		return err
 	}
 	fmt.Println("database snapshot written to", out)
@@ -219,7 +229,11 @@ func auditVerify() error {
 	if err != nil {
 		return fmt.Errorf("audit log INVALID after %d good rows: %w", n, err)
 	}
-	fmt.Printf("audit log OK: %d rows verified\n", n)
+	seq, head, err := audit.Head(context.Background(), d)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("audit log OK: %d rows verified\nhead: seq=%d hash=%x  (record this off-box to detect future rollbacks)\n", n, seq, head)
 	return nil
 }
 
