@@ -120,10 +120,40 @@ func Verify(ctx context.Context, db *sql.DB, pub ed25519.PublicKey) (int, error)
 		if !ed25519.Verify(pub, h, sig) {
 			return n, fmt.Errorf("row %d: bad signature", seq)
 		}
+		// AUTOINCREMENT never reuses or skips a seq on a committed insert, so a gap means rows were removed.
+		if seq != int64(n)+1 {
+			return n, fmt.Errorf("row %d: expected seq %d (rows deleted)", seq, n+1)
+		}
 		prev = h
 		n++
 	}
-	return n, rows.Err()
+	if err := rows.Err(); err != nil {
+		return n, err
+	}
+	// A truncated tail is still a valid chain. sqlite_sequence keeps the highest
+	// seq ever issued, so rows deleted from the end show up as a shortfall.
+	var issued int64
+	err = db.QueryRowContext(ctx, `SELECT seq FROM sqlite_sequence WHERE name = 'audit_log'`).Scan(&issued)
+	if err != nil && err != sql.ErrNoRows {
+		return n, err
+	}
+	if issued != int64(n) {
+		return n, fmt.Errorf("log ends at seq %d but %d entries were written (tail truncated)", n, issued)
+	}
+	return n, nil
+}
+
+// Head returns the newest seq and hash. Recording it off-box (ticket, chat,
+// paper) lets a later audit-verify prove nothing was rolled back, which a
+// local check cannot do against an attacker who also holds the audit key.
+func Head(ctx context.Context, db *sql.DB) (int64, []byte, error) {
+	var seq int64
+	var h []byte
+	err := db.QueryRowContext(ctx, `SELECT seq, hash FROM audit_log ORDER BY seq DESC LIMIT 1`).Scan(&seq, &h)
+	if err == sql.ErrNoRows {
+		return 0, nil, nil
+	}
+	return seq, h, err
 }
 
 // Query returns recent entries for the admin UI.
